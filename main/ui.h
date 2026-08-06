@@ -20,6 +20,7 @@ void ui_set_list_mode(int mode);   /* 0 planes, 1 ships, 2 all */
 /* Any task: hex of the aircraft in the detail view ("" if none), and
  * whether the night schedule has the backlight off. Racy reads of small
  * values, good enough for scheduling network lookups. */
+void ui_ambient_dismiss(void);   /* close the screensaver if up; under the LVGL lock */
 void ui_selected_hex(char *out, size_t n);
 bool ui_screen_dark(void);
 

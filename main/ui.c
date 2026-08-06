@@ -2881,6 +2881,13 @@ static void amb_show(void)
     render_ambient();
 }
 
+void ui_ambient_dismiss(void)
+{
+    if (s_amb != NULL) {
+        amb_close();
+    }
+}
+
 void ui_selected_hex(char *out, size_t n)
 {
     strlcpy(out, s_selected_hex, n);
