@@ -18,6 +18,7 @@ void android_glue_init(void);
 #endif
 
 #include "airports.h"
+#include "types.h"
 #include "flight_task.h"
 #include "logos.h"
 #include "settings.h"
@@ -83,6 +84,7 @@ int main(int argc, char **argv)
     logos_init();
     STEP("airports_init");
     airports_init();
+    types_init();   /* DOC 8643 model names for feeds without desc */
     STEP("tilemap_init");
     tilemap_init();
     STEP("ui_map decode");
