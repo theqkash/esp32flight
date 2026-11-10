@@ -83,6 +83,7 @@ typedef struct {
     /* weather (WMO code description) */
     const char *pin_near_lbl, *amb_sched_lbl, *lmerge_lbl;
     const char *track_fmt, *track_wait_fmt, *track_lbl, *track_on_lbl;
+    const char *view_lbl, *view_from_lbl, *view_to_lbl, *view_elev_lbl;
     const char *wx_clear, *wx_partly, *wx_overcast, *wx_fog, *wx_drizzle,
                *wx_rain, *wx_snow, *wx_showers, *wx_thunder;
 } lang_t;

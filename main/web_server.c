@@ -233,6 +233,11 @@ static const char INDEX_HTML[] =
 "<div><label>Airport (ICAO or IATA)</label><input id='c_filter_airport' placeholder='KRK'>"
 "<div class='help'>Flights departing from or arriving at this airport, filtered by the mode on the right. Applies once a flight's route is resolved.</div></div>"
 "<div><label>Airport filter mode</label><select id='c_filter_apt_exclude'><option value='0'>show only this airport</option><option value='1'>hide this airport</option></select></div>"
+"<div><label>Window view only</label><select id='c_view_enabled'><option value='0'>off</option><option value='1'>on</option></select>"
+"<div class='help'>Only traffic you can actually see from your window: a compass sector clockwise from/to (0 N, 90 E, 180 S, 270 W) and a minimum height above the horizon to clear roofs and trees. A west window is roughly 200 to 340.</div></div>"
+"<div><label>Window sector from (deg)</label><input id='c_view_az_from' type='number' min='0' max='359'></div>"
+"<div><label>Window sector to (deg)</label><input id='c_view_az_to' type='number' min='0' max='359'></div>"
+"<div><label>Minimum elevation (deg above horizon)</label><input id='c_view_min_elev' type='number' min='0' max='60'></div>"
 "</div></div>"
 "<div class='cfgcard'><h4>Layers and extra objects</h4><div class='grid2'>"
 "<div><label>Airspace zones (openAIP)</label><select id='c_airspace_enabled'><option value='0'>off</option><option value='1'>on</option></select>"
@@ -581,6 +586,9 @@ static const char INDEX_HTML[] =
 "c.amb_from_min=pm('c_amb_from');c.amb_to_min=pm('c_amb_to');"
 "c.amb_sched=document.getElementById('c_amb_sched').value==='1';"
 "c.pin_nearest=document.getElementById('c_pin_nearest').value==='1';"
+"c.view_enabled=document.getElementById('c_view_enabled').value==='1';"
+"c.view_az_from=+document.getElementById('c_view_az_from').value;c.view_az_to=+document.getElementById('c_view_az_to').value;"
+"c.view_min_elev=+document.getElementById('c_view_min_elev').value;"
 "c.fa_limit=Math.min(20000,Math.max(10,+document.getElementById('c_fa_limit').value||900));"
 "c.fixed=document.getElementById('c_fixed').value==='1';"
 "c.hide_ground=document.getElementById('c_hide_ground').value==='1';"
@@ -755,6 +763,10 @@ static esp_err_t config_get(httpd_req_t *req)
         cJSON_AddNumberToObject(root, "fa_used", used);
     }
     cJSON_AddBoolToObject(root, "pin_nearest", c->pin_nearest);
+    cJSON_AddBoolToObject(root, "view_enabled", c->view_enabled);
+    cJSON_AddNumberToObject(root, "view_az_from", c->view_az_from);
+    cJSON_AddNumberToObject(root, "view_az_to", c->view_az_to);
+    cJSON_AddNumberToObject(root, "view_min_elev", c->view_min_elev);
     cJSON_AddBoolToObject(root, "amb_sched", c->amb_sched);
     cJSON_AddNumberToObject(root, "amb_from_min", c->amb_from_min);
     cJSON_AddNumberToObject(root, "amb_to_min", c->amb_to_min);
@@ -860,6 +872,10 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     cJSON_AddNumberToObject(root, "fa_limit", c->fa_limit);
     cJSON_AddBoolToObject(root, "pin_nearest", c->pin_nearest);
+    cJSON_AddBoolToObject(root, "view_enabled", c->view_enabled);
+    cJSON_AddNumberToObject(root, "view_az_from", c->view_az_from);
+    cJSON_AddNumberToObject(root, "view_az_to", c->view_az_to);
+    cJSON_AddNumberToObject(root, "view_min_elev", c->view_min_elev);
     cJSON_AddBoolToObject(root, "amb_sched", c->amb_sched);
     cJSON_AddNumberToObject(root, "amb_from_min", c->amb_from_min);
     cJSON_AddNumberToObject(root, "amb_to_min", c->amb_to_min);
@@ -1035,6 +1051,21 @@ static esp_err_t config_post(httpd_req_t *req)
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "pin_nearest")))) {
         c->pin_nearest = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "view_enabled")))) {
+        c->view_enabled = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "view_az_from"))) &&
+        j->valuedouble >= 0 && j->valuedouble < 360) {
+        c->view_az_from = (int16_t)j->valuedouble;
+    }
+    if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "view_az_to"))) &&
+        j->valuedouble >= 0 && j->valuedouble < 360) {
+        c->view_az_to = (int16_t)j->valuedouble;
+    }
+    if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "view_min_elev"))) &&
+        j->valuedouble >= 0 && j->valuedouble <= 60) {
+        c->view_min_elev = (int8_t)j->valuedouble;
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "amb_sched")))) {
         c->amb_sched = cJSON_IsTrue(j);

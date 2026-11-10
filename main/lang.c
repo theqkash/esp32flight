@@ -115,6 +115,8 @@ static const lang_t k_en = {
     .track_wait_fmt = "%.11s not in the air yet | %d ac",
     .track_lbl = "Track a flight (callsign/reg)",
     .track_on_lbl = "Track mode",
+    .view_lbl = "Window view only",
+    .view_from_lbl = "From (\u00b0)", .view_to_lbl = "To (\u00b0)", .view_elev_lbl = "Min. elev.",
 };
 
 static const lang_t k_pl = {
@@ -229,6 +231,8 @@ static const lang_t k_pl = {
     .track_wait_fmt = "%.11s jeszcze nie leci | %d szt.",
     .track_lbl = "Śledź lot (znak/rejestracja)",
     .track_on_lbl = "Tryb śledzenia",
+    .view_lbl = "Tylko widok z okna",
+    .view_from_lbl = "Od (\u00b0)", .view_to_lbl = "Do (\u00b0)", .view_elev_lbl = "Min. wys.",
 };
 
 /* Hungarian (#53). Machine-assisted first pass; native speakers welcome
@@ -345,6 +349,8 @@ static const lang_t k_hu = {
     .track_wait_fmt = "%.11s még nincs a levegőben | %d gép",
     .track_lbl = "Járat követése (hívójel/lajstrom)",
     .track_on_lbl = "Követés mód",
+    .view_lbl = "Csak az ablakból látható",
+    .view_from_lbl = "Ettől (\u00b0)", .view_to_lbl = "Eddig (\u00b0)", .view_elev_lbl = "Min. mag.",
 };
 
 const lang_t *L(void)

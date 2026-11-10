@@ -38,6 +38,7 @@ static lv_obj_t *s_overlay;
 static lv_obj_t *s_kb;
 static lv_obj_t *s_ta_ssid, *s_ta_pass, *s_ta_city, *s_ta_lat, *s_ta_lon;
 static lv_obj_t *s_ta_track, *s_sw_track;
+static lv_obj_t *s_sw_view, *s_ta_view_from, *s_ta_view_to, *s_ta_view_elev;
 static lv_obj_t *s_ta_watch, *s_ta_ntfy, *s_ta_mqtt, *s_ta_fa, *s_ta_webhook, *s_ta_ladsb;
 static lv_obj_t *s_ta_webpass;
 static lv_obj_t *s_ta_fltapt, *s_ta_altmin, *s_ta_altmax;
@@ -95,7 +96,8 @@ static void ta_focus_cb(lv_event_t *e)
     lv_obj_t *ta = lv_event_get_target(e);
     bool numeric = (ta == s_ta_lat || ta == s_ta_lon || ta == s_ta_amb_idle ||
                     ta == s_ta_night_from || ta == s_ta_night_to ||
-                    ta == s_ta_amb_from || ta == s_ta_amb_to);
+                    ta == s_ta_amb_from || ta == s_ta_amb_to ||
+                    ta == s_ta_view_from || ta == s_ta_view_to || ta == s_ta_view_elev);
     lv_keyboard_set_mode(s_kb, numeric ? LV_KEYBOARD_MODE_NUMBER : LV_KEYBOARD_MODE_TEXT_LOWER);
     lv_keyboard_set_textarea(s_kb, ta);
     lv_obj_clear_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
@@ -348,6 +350,15 @@ static void save_cb(lv_event_t *e)
     cfg->pin_nearest = lv_obj_has_state(s_sw_pin_near, LV_STATE_CHECKED);
     cfg->rain_overlay = lv_obj_has_state(s_sw_rain, LV_STATE_CHECKED);
     cfg->show_route = lv_obj_has_state(s_sw_route, LV_STATE_CHECKED);
+    cfg->view_enabled = lv_obj_has_state(s_sw_view, LV_STATE_CHECKED);
+    {
+        int v = atoi(lv_textarea_get_text(s_ta_view_from));
+        if (v >= 0 && v < 360) cfg->view_az_from = (int16_t)v;
+        v = atoi(lv_textarea_get_text(s_ta_view_to));
+        if (v >= 0 && v < 360) cfg->view_az_to = (int16_t)v;
+        v = atoi(lv_textarea_get_text(s_ta_view_elev));
+        if (v >= 0 && v <= 60) cfg->view_min_elev = (int8_t)v;
+    }
     cfg->clock_12h = lv_obj_has_state(s_sw_clk12, LV_STATE_CHECKED);
 #ifndef APKFLIGHT
     if (s_slider_bright != NULL) {
@@ -701,6 +712,16 @@ void ui_settings_open(void)
     s_sw_ships = add_switch(p, L()->ships_lbl, 0, 716, cfg->ships_enabled);
     s_sw_taf = add_switch(p, L()->taf_lbl, 380, 716, cfg->taf_enabled);
     s_sw_route = add_switch(p, L()->route_lbl, 0, 768, cfg->show_route);
+    s_sw_view = add_switch(p, L()->view_lbl, 0, 838, cfg->view_enabled);
+    add_label(p, L()->view_from_lbl, 380, 820);
+    snprintf(buf, sizeof(buf), "%d", cfg->view_az_from);
+    s_ta_view_from = add_textarea(p, 380, 844, 110, buf, false);
+    add_label(p, L()->view_to_lbl, 510, 820);
+    snprintf(buf, sizeof(buf), "%d", cfg->view_az_to);
+    s_ta_view_to = add_textarea(p, 510, 844, 110, buf, false);
+    add_label(p, L()->view_elev_lbl, 640, 820);
+    snprintf(buf, sizeof(buf), "%d", cfg->view_min_elev);
+    s_ta_view_elev = add_textarea(p, 640, 844, 100, buf, false);
 
     /* --- Integrations --- */
     p = tab_page(tv, L()->tab_integr);

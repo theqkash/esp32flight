@@ -86,6 +86,10 @@ void settings_load(void)
     s_settings.local_merge = false;
     s_settings.track_id[0] = '\0';
     s_settings.track_on = false;
+    s_settings.view_enabled = false;
+    s_settings.view_az_from = 200;   /* a west-facing window */
+    s_settings.view_az_to = 340;
+    s_settings.view_min_elev = 3;
     memset(s_settings.fav_name, 0, sizeof(s_settings.fav_name));
 
     nvs_handle_t h;
@@ -233,6 +237,18 @@ void settings_load(void)
     if (nvs_get_u8(h, "trackon", &b8) == ESP_OK) {
         s_settings.track_on = b8 != 0;
     }
+    if (nvs_get_u8(h, "view", &b8) == ESP_OK) {
+        s_settings.view_enabled = b8 != 0;
+    }
+    if (nvs_get_i32(h, "view_from", &m) == ESP_OK && m >= 0 && m < 360) {
+        s_settings.view_az_from = (int16_t)m;
+    }
+    if (nvs_get_i32(h, "view_to", &m) == ESP_OK && m >= 0 && m < 360) {
+        s_settings.view_az_to = (int16_t)m;
+    }
+    if (nvs_get_i32(h, "view_elev", &m) == ESP_OK && m >= 0 && m <= 60) {
+        s_settings.view_min_elev = (int8_t)m;
+    }
     if (nvs_get_u8(h, "taf", &b8) == ESP_OK) {
         s_settings.taf_enabled = b8 != 0;
     }
@@ -343,6 +359,10 @@ esp_err_t settings_save(void)
     nvs_set_u8(h, "lmerge", s_settings.local_merge ? 1 : 0);
     nvs_set_str(h, "trackid", s_settings.track_id);
     nvs_set_u8(h, "trackon", s_settings.track_on ? 1 : 0);
+    nvs_set_u8(h, "view", s_settings.view_enabled ? 1 : 0);
+    nvs_set_i32(h, "view_from", s_settings.view_az_from);
+    nvs_set_i32(h, "view_to", s_settings.view_az_to);
+    nvs_set_i32(h, "view_elev", s_settings.view_min_elev);
     nvs_set_u8(h, "taf", s_settings.taf_enabled ? 1 : 0);
     nvs_set_u8(h, "iss", s_settings.iss_enabled ? 1 : 0);
     nvs_set_u8(h, "sonde", s_settings.sonde_enabled ? 1 : 0);
