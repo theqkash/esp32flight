@@ -65,7 +65,7 @@ void tilemap_init(void)
 }
 
 #define TILE_PX     256
-#define MAX_ZOOM    11
+#define MAX_ZOOM    13          /* 13-bit tx/ty key limit (0..8191) */
 #define TILE_BUF    (96 * 1024)
 
 /* LRU cache of compressed tile PNGs in PSRAM: repeat map opens render
