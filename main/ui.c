@@ -148,8 +148,15 @@ static bool view_shows_ships(void);
  * PSRAM pool - the reason the 7B screensaver never came up. The zoom is
  * uniform (keyed to width) and the upscale also makes ambient renders
  * ~60% cheaper on big panels. 800x480 boards: identity, pixel-identical. */
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+/* ESP32-P4 boards ship 32 MB PSRAM: render map canvases natively 1:1 for
+ * crisp tiles/runways without LVGL upscale blur. */
+#define AMB_RENDER_W SCR_W
+#define AMB_RENDER_H SCR_H
+#else
 #define AMB_RENDER_W (SCR_W > 800 ? 800 : SCR_W)
 #define AMB_RENDER_H (SCR_W > 800 ? 480 : SCR_H)
+#endif
 #define AMB_ZOOM_K   ((float)SCR_W / (float)AMB_RENDER_W)
 
 #define EMB_MAP_W   (SCR_W - LIST_W)
@@ -158,8 +165,13 @@ static bool view_shows_ships(void);
  * are zoomed by LVGL (see AMB_RENDER_*): full-res compose buffers for
  * three views do not fit next to the LVGL framebuffers on the 7B. Text
  * and widgets stay native-crisp; only the map bitmap scales. */
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+#define EMB_RENDER_W EMB_MAP_W
+#define EMB_RENDER_H EMB_MAP_H
+#else
 #define EMB_RENDER_W (SCR_W > 800 ? 800 - 310 : EMB_MAP_W)
 #define EMB_RENDER_H (SCR_W > 800 ? (EMB_MAP_H * (800 - 310)) / EMB_MAP_W : EMB_MAP_H)
+#endif
 #define EMB_K        ((float)EMB_MAP_W / (float)EMB_RENDER_W)
 /* Bundled world-map fallback image size (tiles replace it once rendered) */
 #define EMB_BASE_W  490
@@ -292,8 +304,13 @@ static lv_img_dsc_t  s_retro_map_dsc;
 static char          s_retro_map_key[48];
 #define RADAR_W  (SCR_W - LIST_W)
 #define RADAR_H  (SCR_H - HEADER_H)
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+#define RADAR_RENDER_W RADAR_W
+#define RADAR_RENDER_H RADAR_H
+#else
 #define RADAR_RENDER_W (SCR_W > 800 ? 800 - 310 : RADAR_W)
 #define RADAR_RENDER_H (SCR_W > 800 ? (RADAR_H * (800 - 310)) / RADAR_W : RADAR_H)
+#endif
 #define RADAR_K        ((float)RADAR_W / (float)RADAR_RENDER_W)
 #define RADAR_CX (RADAR_W / 2)
 #define RADAR_CY (RADAR_H / 2 - UISY(6))
