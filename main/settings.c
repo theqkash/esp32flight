@@ -93,6 +93,7 @@ void settings_load(void)
     s_settings.amb_no_labels = false;
     s_settings.view_mask = 0;
     s_settings.smooth_motion = false;
+    s_settings.show_trails = false;
     memset(s_settings.fav_name, 0, sizeof(s_settings.fav_name));
 
     nvs_handle_t h;
@@ -292,6 +293,9 @@ void settings_load(void)
     if (nvs_get_u8(h, "smooth", &b8) == ESP_OK) {
         s_settings.smooth_motion = b8 != 0;
     }
+    if (nvs_get_u8(h, "trails", &b8) == ESP_OK) {
+        s_settings.show_trails = b8 != 0;
+    }
     for (int f = 0; f < 3; f++) {
         char key[12], val[64] = "";
         snprintf(key, sizeof(key), "fav%d", f);
@@ -391,6 +395,7 @@ esp_err_t settings_save(void)
     nvs_set_u8(h, "follow", s_settings.follow_mode ? 1 : 0);
     nvs_set_u8(h, "nauto", s_settings.night_auto ? 1 : 0);
     nvs_set_u8(h, "smooth", s_settings.smooth_motion ? 1 : 0);
+    nvs_set_u8(h, "trails", s_settings.show_trails ? 1 : 0);
     for (int f = 0; f < 3; f++) {
         char key[12], val[64];
         snprintf(key, sizeof(key), "fav%d", f);

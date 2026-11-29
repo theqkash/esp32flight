@@ -83,6 +83,7 @@ typedef struct {
     bool    amb_no_labels;    /* sky screensaver: planes without callsign labels (#58) */
     uint8_t view_mask;        /* views in the header cycle, bit = view, 0 = all (#63) */
     bool    smooth_motion;    /* dead-reckon + blend aircraft positions between polls */
+    bool    show_trails;      /* breadcrumb trails behind all aircraft on radar/ambient */
 } settings_t;
 
 /* Load from NVS (menuconfig values as first-boot defaults). Call once at

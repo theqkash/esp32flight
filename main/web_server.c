@@ -227,6 +227,8 @@ static const char INDEX_HTML[] =
 "<div class='help'>Precipitation from RainViewer blended over the radar and maps.</div></div>"
 "<div><label>Route on list and radar</label><select id='c_show_route'><option value='0'>off</option><option value='1'>on</option></select>"
 "<div class='help'>Origin and destination codes on list rows, cities in the tapped-aircraft bubble.</div></div>"
+"<div><label>Aircraft trails on radar &amp; sky map</label><select id='c_show_trails'><option value='0'>off</option><option value='1'>on</option></select>"
+"<div class='help'>Breadcrumb trails behind all visible aircraft on the radar view and sky-map screensaver.</div></div>"
 "<div><label>Screensaver style</label><select id='c_amb_style'><option value='0'>sky map</option><option value='1'>retro radar</option></select></div>"
 "<div><label>Labels on the sky screensaver</label><select id='c_amb_no_labels'><option value='0'>callsign labels (default)</option><option value='1'>planes only</option></select>"
 "<div class='help'>Planes only keeps the map clear near busy airports; tap a plane for its details.</div></div>"
@@ -610,6 +612,7 @@ static const char INDEX_HTML[] =
 "c.amb_no_labels=document.getElementById('c_amb_no_labels').value==='1';"
 "c.rain_overlay=document.getElementById('c_rain_overlay').value==='1';"
 "c.show_route=document.getElementById('c_show_route').value==='1';"
+"c.show_trails=document.getElementById('c_show_trails').value==='1';"
 "c.map_light=document.getElementById('c_map_light').value==='1';"
 "c.retro_map=document.getElementById('c_retro_map').value==='1';"
 "c.smooth_motion=document.getElementById('c_smooth_motion').value==='1';"
@@ -766,6 +769,7 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "show_classes", c->show_classes);
     cJSON_AddBoolToObject(root, "rain_overlay", c->rain_overlay);
     cJSON_AddBoolToObject(root, "show_route", c->show_route);
+    cJSON_AddBoolToObject(root, "show_trails", c->show_trails);
     cJSON_AddBoolToObject(root, "clock_12h", c->clock_12h);
     cJSON_AddNumberToObject(root, "brightness", c->brightness);
     cJSON_AddBoolToObject(root, "brightness_ctl", c->brightness_ctl);
@@ -883,6 +887,7 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "lang", c->lang);
     cJSON_AddBoolToObject(root, "rain_overlay", c->rain_overlay);
     cJSON_AddBoolToObject(root, "show_route", c->show_route);
+    cJSON_AddBoolToObject(root, "show_trails", c->show_trails);
     cJSON_AddBoolToObject(root, "clock_12h", c->clock_12h);
     cJSON_AddNumberToObject(root, "brightness", c->brightness);
     cJSON_AddBoolToObject(root, "brightness_ctl", c->brightness_ctl);
@@ -974,6 +979,9 @@ static esp_err_t config_post(httpd_req_t *req)
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "show_route")))) {
         c->show_route = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "show_trails")))) {
+        c->show_trails = cJSON_IsTrue(j);
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "clock_12h")))) {
         c->clock_12h = cJSON_IsTrue(j);

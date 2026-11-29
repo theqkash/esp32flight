@@ -54,6 +54,7 @@ static lv_obj_t *s_sw_airsp, *s_sw_iss, *s_sw_sonde, *s_sw_ships, *s_sw_taf;
 static lv_obj_t *s_ta_oaip, *s_ta_ais;
 static lv_obj_t *s_ta_carto, *s_ta_tileurl;
 static lv_obj_t *s_sw_route;
+static lv_obj_t *s_sw_trails;
 static lv_obj_t *s_slider_bright, *s_sw_clk12, *s_sw_brightctl;
 static lv_obj_t *s_dd_units, *s_dd_metar, *s_sw_cycle, *s_sw_nauto;
 static lv_obj_t *s_dd_amb_style;
@@ -371,6 +372,7 @@ static void save_cb(lv_event_t *e)
         v = atoi(lv_textarea_get_text(s_ta_view_elev));
         if (v >= 0 && v <= 60) cfg->view_min_elev = (int8_t)v;
     }
+    cfg->show_trails = lv_obj_has_state(s_sw_trails, LV_STATE_CHECKED);
     cfg->clock_12h = lv_obj_has_state(s_sw_clk12, LV_STATE_CHECKED);
 #ifndef APKFLIGHT
     if (s_slider_bright != NULL) {
@@ -756,6 +758,7 @@ void ui_settings_open(void)
     add_label(p, L()->view_elev_lbl, 640, 820);
     snprintf(buf, sizeof(buf), "%d", cfg->view_min_elev);
     s_ta_view_elev = add_textarea(p, 640, 844, 100, buf, false);
+    s_sw_trails = add_switch(p, L()->trails_lbl, 380, 768, cfg->show_trails);
 
     /* --- Integrations --- */
     p = tab_page(tv, L()->tab_integr);
