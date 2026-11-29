@@ -917,7 +917,7 @@ static void build_list(lv_obj_t *scr)
 
     for (int i = 0; i < MAX_SHOWN; i++) {
         lv_obj_t *row = lv_obj_create(s_list_panel);
-        lv_obj_set_size(row, LIST_W - UISX(16) - UISX(8), UISY(64));
+        lv_obj_set_size(row, LIST_W - UISX(16) - UISX(8), UISY(68));
         lv_obj_set_style_bg_color(row, COL_ROW, 0);
         lv_obj_set_style_border_width(row, 0, 0);
         lv_obj_set_style_radius(row, UISY(8), 0);
@@ -929,12 +929,12 @@ static void build_list(lv_obj_t *scr)
         lv_obj_t *cs = make_label(row, UIFONT(&lv_font_montserrat_20, &lv_font_montserrat_12), COL_TEXT);
         lv_obj_align(cs, LV_ALIGN_TOP_LEFT, UISX(48), -2);
         lv_obj_t *type = make_label(row, UIFONT(&lv_font_montserrat_14, &lv_font_montserrat_8), COL_ACCENT);
-        lv_obj_align(type, LV_ALIGN_TOP_RIGHT, 0, 0);
+        lv_obj_align(type, LV_ALIGN_TOP_RIGHT, 0, -2);
         lv_obj_t *info = make_label(row, UIFONT(&lv_font_montserrat_12, &lv_font_montserrat_8), COL_DIM);
         lv_obj_align(info, LV_ALIGN_BOTTOM_LEFT, UISX(48), 2);
 
         lv_obj_t *route = make_label(row, UIFONT(&lv_font_montserrat_12, &lv_font_montserrat_8), COL_DIM);
-        lv_obj_align(route, LV_ALIGN_BOTTOM_RIGHT, 0, 2);
+        lv_obj_align(route, LV_ALIGN_TOP_RIGHT, 0, UISY(17));
 
         /* chip border and rounded corners are baked into the PNG assets */
         lv_obj_t *logo = lv_img_create(row);
