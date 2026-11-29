@@ -282,6 +282,10 @@ static const char INDEX_HTML[] =
 "<div class='help'>Your map under the sweep: coastlines on CARTO tiles, a phosphor rendering on OpenStreetMap or a custom server.</div></div>"
 "<div><label>Smooth aircraft motion</label><select id='c_smooth_motion'><option value='0'>off (default)</option><option value='1'>on</option></select>"
 "<div class='help'>Smoothly interpolates positions between polls (FR24 style, ~8 s behind live).</div></div>"
+"<div><label>Wake-up display</label><select id='c_wake_display'><option value='0'>off (default)</option><option value='1'>on</option></select>"
+"<div class='help'>Keeps the screen dark until a plane enters the wake radius (shows Radar), then sleeps again when clear. Tap to wake; re-arms after 30 s idle.</div></div>"
+"<div><label>Wake radius (nautical miles, 1-250)</label><input id='c_wake_radius_nm' type='number' min='1' max='250'>"
+"<div class='help'>Proximity radius that wakes the display when Wake-up display is on (5 nm is about 9 km).</div></div>"
 "<div><label>12-hour clock (AM/PM)</label><select id='c_clock_12h'><option value='0'>24 h</option><option value='1'>12 h AM/PM</option></select></div>"
 "<div><label>Brightness control</label><select id='c_brightness_ctl'><option value='0'>off (default)</option><option value='1'>on</option></select>"
 "<div class='help'>Master switch for backlight dimming. Off keeps stock full-brightness behavior on every board.</div></div>"
@@ -616,6 +620,8 @@ static const char INDEX_HTML[] =
 "c.map_light=document.getElementById('c_map_light').value==='1';"
 "c.retro_map=document.getElementById('c_retro_map').value==='1';"
 "c.smooth_motion=document.getElementById('c_smooth_motion').value==='1';"
+"c.wake_display=document.getElementById('c_wake_display').value==='1';"
+"c.wake_radius_nm=+document.getElementById('c_wake_radius_nm').value||5;"
 "c.clock_12h=document.getElementById('c_clock_12h').value==='1';"
 "c.brightness_ctl=document.getElementById('c_brightness_ctl').value==='1';"
 "c.brightness=Math.min(100,Math.max(5,+document.getElementById('c_brightness').value||100));"
@@ -776,6 +782,8 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "map_light", c->map_light);
     cJSON_AddBoolToObject(root, "retro_map", c->retro_map);
     cJSON_AddBoolToObject(root, "smooth_motion", c->smooth_motion);
+    cJSON_AddBoolToObject(root, "wake_display", c->wake_display);
+    cJSON_AddNumberToObject(root, "wake_radius_nm", c->wake_radius_nm);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     {
         int used, limit;
@@ -894,6 +902,8 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "map_light", c->map_light);
     cJSON_AddBoolToObject(root, "retro_map", c->retro_map);
     cJSON_AddBoolToObject(root, "smooth_motion", c->smooth_motion);
+    cJSON_AddBoolToObject(root, "wake_display", c->wake_display);
+    cJSON_AddNumberToObject(root, "wake_radius_nm", c->wake_radius_nm);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     cJSON_AddNumberToObject(root, "fa_limit", c->fa_limit);
     cJSON_AddBoolToObject(root, "pin_nearest", c->pin_nearest);
@@ -1007,6 +1017,15 @@ static esp_err_t config_post(httpd_req_t *req)
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "smooth_motion")))) {
         c->smooth_motion = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "wake_display")))) {
+        c->wake_display = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "wake_radius_nm")))) {
+        int r = (int)j->valuedouble;
+        if (r >= 1 && r <= 250) {
+            c->wake_radius_nm = r;
+        }
     }
     if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "amb_style")))) {
         c->amb_style = j->valueint == 1 ? 1 : 0;

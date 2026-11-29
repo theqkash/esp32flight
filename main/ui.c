@@ -506,6 +506,12 @@ static int s_amb_px, s_amb_py;     /* scale pivot: home position in map pixels *
 static char s_weather_txt[96];
 static bool s_bl_off;
 static bool s_bl_forced;   /* switched off by API/MQTT/button: stays dark until a tap or screen_on */
+#define WAKE_IDLE_REARM_MS 30000U  /* re-arm Wake-up display after 30 s with no taps */
+#define WAKE_GRACE_MS      18000   /* keep screen awake 18 s after last plane exits wake radius */
+static lv_obj_t *s_wake_shield;      /* full-screen transparent touch catcher while dark */
+static int64_t   s_wake_last_ac_ms;  /* last poll ms a filtered aircraft was within wake radius */
+static bool      s_wake_ac_in_rad;   /* filtered aircraft currently within wake radius */
+static bool      s_wake_asleep;      /* screen currently turned off by Wake-up display */
 
 /* Re-assert the configured brightness after a full-on: bl_on() drives the
  * panel to maximum on every board. No-op at 100%% or on on/off-only
@@ -920,7 +926,8 @@ static void row_click_cb(lv_event_t *e)
 static void cycle_timer_cb(lv_timer_t *t)
 {
     if (s_shown_count == 0 || settings_get()->follow_mode ||
-        settings_get()->pin_nearest) {
+        settings_get()->pin_nearest ||
+        (settings_get()->wake_display && s_wake_ac_in_rad)) {
         return;
     }
     s_selected = (s_selected + 1) % s_shown_count;
@@ -3416,10 +3423,142 @@ bool ui_screen_dark(void)
 #endif
 }
 
+static void wake_shield_show(bool show);
+
+static void wake_shield_cb(lv_event_t *e)
+{
+    (void)e;
+    wake_shield_show(false);
+    s_wake_asleep = false;
+    s_bl_forced = false;
+    if (s_bl_off) {
+        waveshare_rgb_lcd_bl_on();
+        ui_apply_brightness();
+        s_bl_off = false;
+    }
+    lv_disp_trig_activity(NULL);
+}
+
+static void wake_shield_show(bool show)
+{
+    if (show) {
+        if (s_wake_shield == NULL) {
+            s_wake_shield = lv_obj_create(lv_layer_top());
+            lv_obj_set_size(s_wake_shield, SCR_W, SCR_H);
+            lv_obj_set_pos(s_wake_shield, 0, 0);
+            lv_obj_set_style_bg_opa(s_wake_shield, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_border_width(s_wake_shield, 0, 0);
+            lv_obj_set_style_pad_all(s_wake_shield, 0, 0);
+            lv_obj_clear_flag(s_wake_shield, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_add_flag(s_wake_shield, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(s_wake_shield, wake_shield_cb, LV_EVENT_CLICKED, NULL);
+        }
+        lv_obj_clear_flag(s_wake_shield, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_wake_shield);
+    } else if (s_wake_shield != NULL) {
+        lv_obj_add_flag(s_wake_shield, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+/* Wake-up display mode: keeps the screen off until a filtered plane enters
+ * wake_radius_nm, wakes directly onto Radar focused on that closest plane with
+ * its bottom info card open, and sleeps again after an 18 s exit grace once
+ * the plane leaves. Tapping while dark wakes the screen for normal use and
+ * automatically re-arms after 30 s of inactivity when no plane is in range. */
+static void wake_display_eval(bool from_poll)
+{
+    const settings_t *cfg = settings_get();
+    if (!cfg->wake_display) {
+        if (s_wake_asleep) {
+            wake_shield_show(false);
+            s_wake_asleep = false;
+            if (s_bl_off && !s_bl_forced) {
+                waveshare_rgb_lcd_bl_on();
+                ui_apply_brightness();
+                s_bl_off = false;
+            }
+        }
+        s_wake_ac_in_rad = false;
+        return;
+    }
+
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    int wrad = cfg->wake_radius_nm >= 1 ? cfg->wake_radius_nm : 5;
+    bool in_rad = s_shown_count > 0 &&
+                  s_shown[0].ac.dist_nm >= 0.0f &&
+                  s_shown[0].ac.dist_nm <= (float)wrad;
+    s_wake_ac_in_rad = in_rad;
+    if (in_rad) {
+        s_wake_last_ac_ms = now_ms;
+    }
+    bool grace_active = s_wake_last_ac_ms != 0 &&
+                        (now_ms - s_wake_last_ac_ms) < WAKE_GRACE_MS;
+    uint32_t idle_ms = lv_disp_get_inactive_time(NULL);
+
+    if (in_rad) {
+        if (s_amb != NULL) {
+            amb_close();
+        }
+        bool need_focus = s_wake_asleep || s_bl_off ||
+                          (from_poll && idle_ms >= WAKE_IDLE_REARM_MS && !ui_settings_is_open());
+        if (need_focus) {
+            if (s_view_mode != VIEW_RADAR) {
+                apply_view(VIEW_RADAR);
+            }
+            s_sel_ship_mmsi = 0;
+            s_selected = 0;
+            strlcpy(s_selected_hex, s_shown[0].ac.hex, sizeof(s_selected_hex));
+            s_radar_bub_off = false;
+            render_list_selection();
+            render_right();
+            int row = row_of_shown(0);
+            if (row >= 0) {
+                lv_obj_scroll_to_view(s_list_rows[row], LV_ANIM_OFF);
+            }
+        }
+        if (s_wake_asleep || s_bl_off) {
+            wake_shield_show(false);
+            waveshare_rgb_lcd_bl_on();
+            ui_apply_brightness();
+            s_bl_off = false;
+            s_bl_forced = false;
+            s_wake_asleep = false;
+        }
+        return;
+    }
+
+    /* No plane inside wake radius: sleep once the exit grace and 30 s idle hold pass. */
+    if (!grace_active && !s_bl_off && !s_bl_forced && !ui_settings_is_open() &&
+        idle_ms >= WAKE_IDLE_REARM_MS) {
+        if (s_amb != NULL) {
+            amb_close();
+        }
+        if (s_view_mode != VIEW_RADAR) {
+            apply_view(VIEW_RADAR);
+        }
+        s_radar_bub_off = true;
+        render_right();
+        waveshare_rgb_lcd_bl_off();
+        s_bl_off = true;
+        s_wake_asleep = true;
+        wake_shield_show(true);
+    }
+}
+
+static void wake_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    wake_display_eval(false);
+}
+
 /* idle watcher: screensaver + night backlight */
 static void idle_timer_cb(lv_timer_t *t)
 {
     const settings_t *cfg = settings_get();
+    if (cfg->wake_display) {
+        /* Wake-up display owns screen power and Radar view (including night hours). */
+        return;
+    }
     uint32_t idle_ms = lv_disp_get_inactive_time(NULL);
 
     /* #43: optional time window for the screensaver. Outside it the
@@ -4443,7 +4582,11 @@ void ui_init(void)
     lv_timer_create(clock_timer_cb, 5000, NULL);
     lv_timer_create(logo_tick_cb, 500, NULL);
     lv_timer_create(idle_timer_cb, 10000, NULL);
+    lv_timer_create(wake_timer_cb, 2000, NULL);
     lv_timer_create(motion_tick_cb, MOTION_TICK_MS, NULL);
+    if (settings_get()->wake_display) {
+        apply_view(VIEW_RADAR);
+    }
 }
 
 static bool s_update_avail;
@@ -5011,6 +5154,7 @@ void ui_update(const aircraft_list_t *list)
         render_right();
     }
     render_ambient();
+    wake_display_eval(true);
 }
 
 static const char *ship_type_word(uint8_t t)
@@ -5276,10 +5420,14 @@ bool ui_input_action(const char *a)
             s_bl_off = false;
         }
         s_bl_forced = false;
+        s_wake_asleep = false;
+        wake_shield_show(false);
         return true;
     }
     if (strcmp(a, "wake") == 0) {
         s_bl_forced = false;
+        s_wake_asleep = false;
+        wake_shield_show(false);
         if (s_bl_off) {
             waveshare_rgb_lcd_bl_on();
             ui_apply_brightness();

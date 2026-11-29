@@ -62,6 +62,7 @@ static lv_obj_t *s_sw_map_light;
 static lv_obj_t *s_sw_ladsb;
 static lv_obj_t *s_sw_retro_map;
 static lv_obj_t *s_sw_smooth;
+static lv_obj_t *s_sw_wake, *s_slider_wake, *s_wake_rad_label;
 static lv_obj_t *s_slider_radius, *s_radius_label;
 
 static bool s_scan_busy;
@@ -267,6 +268,14 @@ static void radius_cb(lv_event_t *e)
     lv_label_set_text(s_radius_label, buf);
 }
 
+static void wake_radius_cb(lv_event_t *e)
+{
+    int nm = lv_slider_get_value(s_slider_wake);
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%d nm  (%d km)", nm, (int)(nm * 1.852));
+    lv_label_set_text(s_wake_rad_label, buf);
+}
+
 static void ota_unlock_cb(lv_event_t *e)
 {
     settings_get()->ota_enabled =
@@ -395,6 +404,8 @@ static void save_cb(lv_event_t *e)
     cfg->map_light = lv_obj_has_state(s_sw_map_light, LV_STATE_CHECKED);
     cfg->retro_map = lv_obj_has_state(s_sw_retro_map, LV_STATE_CHECKED);
     cfg->smooth_motion = lv_obj_has_state(s_sw_smooth, LV_STATE_CHECKED);
+    cfg->wake_display = lv_obj_has_state(s_sw_wake, LV_STATE_CHECKED);
+    cfg->wake_radius_nm = lv_slider_get_value(s_slider_wake);
     {
         int u = lv_dropdown_get_selected(s_dd_units);
         cfg->metric_units = u == 2;
@@ -620,6 +631,10 @@ static const lv_btnmatrix_ctrl_t k_kb_spec_ctrl[] = {
     LV_KEYBOARD_CTRL_BTN_FLAGS | 2, LV_BTNMATRIX_CTRL_CHECKED | 2, 6,
     LV_BTNMATRIX_CTRL_CHECKED | 2, LV_KEYBOARD_CTRL_BTN_FLAGS | 2
 };
+bool ui_settings_is_open(void)
+{
+    return s_overlay != NULL;
+}
 
 void ui_settings_open(void)
 {
@@ -876,6 +891,18 @@ void ui_settings_open(void)
     s_sw_retro_map = add_switch(p, L()->retro_map_lbl, 380, 596, cfg->retro_map);
     s_sw_clk12 = add_switch(p, L()->clk12_lbl, 0, 648, cfg->clock_12h);
     s_sw_smooth = add_switch(p, L()->smooth_motion_lbl, 0, 700, cfg->smooth_motion);
+    s_sw_wake = add_switch(p, L()->wake_display_lbl, 0, 752, cfg->wake_display);
+    add_label(p, L()->wake_radius_lbl, 0, 804);
+    s_slider_wake = lv_slider_create(p);
+    lv_obj_set_size(s_slider_wake, UISX(420), UISY(16));
+    lv_obj_set_pos(s_slider_wake, 0, UISY(836));
+    lv_slider_set_range(s_slider_wake, 1, 250);
+    lv_slider_set_value(s_slider_wake, cfg->wake_radius_nm >= 1 ? cfg->wake_radius_nm : 5, LV_ANIM_OFF);
+    lv_obj_add_event_cb(s_slider_wake, wake_radius_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    s_wake_rad_label = add_label(p, "", 440, 832);
+    lv_obj_set_style_text_color(s_wake_rad_label, COL_TEXT, 0);
+    snprintf(buf, sizeof(buf), "%d nm  (%d km)", cfg->wake_radius_nm, (int)(cfg->wake_radius_nm * 1.852));
+    lv_label_set_text(s_wake_rad_label, buf);
     s_slider_bright = NULL;
     s_sw_brightctl = NULL;
 #ifndef APKFLIGHT
