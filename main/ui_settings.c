@@ -553,14 +553,32 @@ static lv_obj_t *add_dropdown(lv_obj_t *parent, int x, int y, int w, lv_event_cb
     return dd;
 }
 
+static void sw_label_click_cb(lv_event_t *e)
+{
+    lv_obj_t *sw = lv_event_get_user_data(e);
+    if (sw == NULL || lv_obj_has_state(sw, LV_STATE_DISABLED)) {
+        return;
+    }
+    if (lv_obj_has_state(sw, LV_STATE_CHECKED)) {
+        lv_obj_clear_state(sw, LV_STATE_CHECKED);
+    } else {
+        lv_obj_add_state(sw, LV_STATE_CHECKED);
+    }
+    lv_event_send(sw, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
 static lv_obj_t *add_switch(lv_obj_t *parent, const char *label, int x, int y, bool on)
 {
-    add_label(parent, label, x, y + 6);
+    lv_obj_t *lbl = add_label(parent, label, x, y + 6);
     lv_obj_t *sw = lv_switch_create(parent);
     lv_obj_set_pos(sw, UISX(x) + UISX(290), UISY(y));
+    lv_obj_set_ext_click_area(sw, 12);
     if (on) {
         lv_obj_add_state(sw, LV_STATE_CHECKED);
     }
+    lv_obj_add_flag(lbl, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(lbl, 8);
+    lv_obj_add_event_cb(lbl, sw_label_click_cb, LV_EVENT_CLICKED, sw);
     return sw;
 }
 
@@ -759,6 +777,13 @@ void ui_settings_open(void)
     snprintf(buf, sizeof(buf), "%d", cfg->view_min_elev);
     s_ta_view_elev = add_textarea(p, 640, 844, 100, buf, false);
     s_sw_trails = add_switch(p, L()->trails_lbl, 380, 768, cfg->show_trails);
+    /* extra bottom scroll margin so the last switch row sits comfortably above the bezel */
+    lv_obj_t *flt_pad = lv_obj_create(p);
+    lv_obj_set_size(flt_pad, 1, UISY(48));
+    lv_obj_set_pos(flt_pad, 0, UISY(812));
+    lv_obj_set_style_bg_opa(flt_pad, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(flt_pad, 0, 0);
+    lv_obj_clear_flag(flt_pad, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
     /* --- Integrations --- */
     p = tab_page(tv, L()->tab_integr);
