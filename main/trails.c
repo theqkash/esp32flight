@@ -1,7 +1,11 @@
 #include "trails.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
 
 #define TRAIL_SLOTS 96
 
@@ -14,8 +18,25 @@ typedef struct {
     float    lon[TRAIL_LEN];
 } trail_t;
 
-static trail_t s_trails[TRAIL_SLOTS];
+/* Allocated in PSRAM on ESP32 so 15-min trails (~90 KB) don't touch internal RAM. */
+static trail_t *s_trails;
 static uint32_t s_cycle;
+
+static bool trails_ready(void)
+{
+    if (s_trails == NULL) {
+#ifdef ESP_PLATFORM
+        s_trails = heap_caps_calloc(TRAIL_SLOTS, sizeof(trail_t),
+                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (s_trails == NULL) {
+            s_trails = calloc(TRAIL_SLOTS, sizeof(trail_t));
+        }
+#else
+        s_trails = calloc(TRAIL_SLOTS, sizeof(trail_t));
+#endif
+    }
+    return s_trails != NULL;
+}
 
 static trail_t *slot_for(const char *hex)
 {
@@ -35,6 +56,9 @@ static trail_t *slot_for(const char *hex)
 
 void trails_update(const aircraft_list_t *list)
 {
+    if (!trails_ready()) {
+        return;
+    }
     s_cycle++;
     for (int i = 0; i < list->count; i++) {
         const aircraft_t *ac = &list->ac[i];
@@ -61,6 +85,9 @@ void trails_update(const aircraft_list_t *list)
 
 int trails_get(const char *hex, float *lat, float *lon, int max)
 {
+    if (s_trails == NULL) {
+        return 0;
+    }
     for (int i = 0; i < TRAIL_SLOTS; i++) {
         if (s_trails[i].hex[0] != '\0' && strcmp(s_trails[i].hex, hex) == 0) {
             const trail_t *t = &s_trails[i];

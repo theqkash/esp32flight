@@ -325,7 +325,7 @@ static void build_content(void)
     lv_coord_t x, y;
 
     /* breadcrumb trail */
-    float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
+    static float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
     int tn = trails_get(ac->hex, tlat, tlon, TRAIL_LEN);
     if (tn >= 2) {
         for (int k = 0; k < tn; k++) {

@@ -1594,7 +1594,7 @@ static void render_map_panel(void)
     emb_tiles_want(ac, rt);
 
     /* breadcrumb trail of the selected aircraft */
-    float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
+    static float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
     int tn = trails_get(ac->hex, tlat, tlon, TRAIL_LEN);
     if (tn >= 2) {
         for (int k = 0; k < tn; k++) {
@@ -2573,7 +2573,7 @@ static void render_radar_panel(void)
         bool sel = selac != NULL && selac->callsign[0] &&
                    strcmp(t->callsign, selac->callsign) == 0;
         if (trails_on && s_radar_trails[i] != NULL) {
-            float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
+            static float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
             int tn = trails_get(t->hex, tlat, tlon, TRAIL_LEN);
             bool drop_head = smooth_on && i < s_mot_count && s_mot[i].valid && s_mot[i].has_seg;
             if (drop_head && tn > 0) {
@@ -2979,7 +2979,7 @@ static void render_ambient(void)
             continue;
         }
         if (amb_trails_on && s_amb_trails[i] != NULL) {
-            float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
+            static float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
             int tn = trails_get(s_all[i].hex, tlat, tlon, TRAIL_LEN);
             bool drop_head = amb_smooth_on && i < s_mot_count && s_mot[i].valid && s_mot[i].has_seg;
             if (drop_head && tn > 0) {
