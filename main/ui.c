@@ -100,6 +100,7 @@ static const lv_img_dsc_t *class_sprite(int spr)
 #define COL_ACCENT    (app_theme()->accent)
 #define COL_TEXT      (app_theme()->text)
 #define COL_DIM       (app_theme()->dim)
+#define COL_SEL_PLANE lv_color_hex(0xff4d2e)   /* FR24-style red-orange for selected plane & trail */
 
 typedef struct {
     aircraft_t   ac;
@@ -2570,8 +2571,11 @@ static void render_radar_panel(void)
             x = RADAR_CX + (int)(sinf(rad) * frac * RADAR_R);
             y = RADAR_CY - (int)(cosf(rad) * frac * RADAR_R);
         }
-        bool sel = selac != NULL && selac->callsign[0] &&
-                   strcmp(t->callsign, selac->callsign) == 0;
+        bool sel = selac != NULL &&
+                   ((selac->hex[0] && strcmp(t->hex, selac->hex) == 0) ||
+                    (selac->callsign[0] && strcmp(t->callsign, selac->callsign) == 0));
+        lv_color_t pcol = sel ? COL_SEL_PLANE : alt_color(t->alt_ft, t->ground);
+        uint32_t bub_idx = s_radar_bub != NULL ? lv_obj_get_index(s_radar_bub) : 0;
         if (trails_on && s_radar_trails[i] != NULL) {
             static float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
             int tn = trails_get(t->hex, tlat, tlon, TRAIL_LEN);
@@ -2610,11 +2614,16 @@ static void render_radar_panel(void)
             }
             if (n >= 2) {
                 s_radar_trail_n[i] = (uint8_t)n;
-                lv_obj_set_style_line_color(s_radar_trails[i],
-                                            alt_color(t->alt_ft, t->ground), 0);
+                lv_obj_set_style_line_color(s_radar_trails[i], pcol, 0);
                 lv_obj_set_style_line_opa(s_radar_trails[i],
-                                          sel ? LV_OPA_80 : LV_OPA_50, 0);
+                                          sel ? LV_OPA_COVER : LV_OPA_50, 0);
                 lv_line_set_points(s_radar_trails[i], pts, (uint16_t)n);
+                if (sel && bub_idx >= 2 * MAX_AIRCRAFT) {
+                    uint32_t top = bub_idx - MAX_AIRCRAFT - 1;
+                    if (lv_obj_get_index(s_radar_trails[i]) != top) {
+                        lv_obj_move_to_index(s_radar_trails[i], (int32_t)top);
+                    }
+                }
                 lv_obj_clear_flag(s_radar_trails[i], LV_OBJ_FLAG_HIDDEN);
             } else {
                 lv_obj_add_flag(s_radar_trails[i], LV_OBJ_FLAG_HIDDEN);
@@ -2625,9 +2634,14 @@ static void render_radar_panel(void)
         obj_set_pos_if_changed(s_radar_dots[i], x - 14, y - 14);   /* UIZOOM keeps the 28px box */
         img_src_if_changed(s_radar_dots[i], class_sprite(t->fcls));
         img_set_angle_if_changed(s_radar_dots[i], (int16_t)(ptrk * 10));
-        lv_img_set_zoom(s_radar_dots[i], sel ? UIZOOM(384) : UIZOOM(232));
-        img_recolor_if_changed(s_radar_dots[i],
-                               alt_color(t->alt_ft, t->ground));
+        lv_img_set_zoom(s_radar_dots[i], UIZOOM(232));
+        img_recolor_if_changed(s_radar_dots[i], pcol);
+        if (sel && bub_idx >= 1) {
+            uint32_t top = bub_idx - 1;
+            if (lv_obj_get_index(s_radar_dots[i]) != top) {
+                lv_obj_move_to_index(s_radar_dots[i], (int32_t)top);
+            }
+        }
         lv_obj_clear_flag(s_radar_dots[i], LV_OBJ_FLAG_HIDDEN);
 
         if (sel) {
@@ -2978,6 +2992,9 @@ static void render_ambient(void)
             }
             continue;
         }
+        bool sel = s_amb_sel_cs[0] && strcmp(s_all[i].callsign, s_amb_sel_cs) == 0;
+        lv_color_t pcol = sel ? COL_SEL_PLANE : alt_color(s_all[i].alt_ft, s_all[i].ground);
+        uint32_t lbl0_idx = s_amb_lbls[0] != NULL ? lv_obj_get_index(s_amb_lbls[0]) : 0;
         if (amb_trails_on && s_amb_trails[i] != NULL) {
             static float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
             int tn = trails_get(s_all[i].hex, tlat, tlon, TRAIL_LEN);
@@ -3004,9 +3021,16 @@ static void render_ambient(void)
             }
             if (n >= 2) {
                 s_amb_trail_n[i] = (uint8_t)n;
-                lv_obj_set_style_line_color(s_amb_trails[i],
-                                            alt_color(s_all[i].alt_ft, s_all[i].ground), 0);
+                lv_obj_set_style_line_color(s_amb_trails[i], pcol, 0);
+                lv_obj_set_style_line_opa(s_amb_trails[i],
+                                          sel ? LV_OPA_COVER : LV_OPA_50, 0);
                 lv_line_set_points(s_amb_trails[i], pts, (uint16_t)n);
+                if (sel && lbl0_idx >= 2 * MAX_AIRCRAFT) {
+                    uint32_t top = lbl0_idx - MAX_AIRCRAFT - 1;
+                    if (lv_obj_get_index(s_amb_trails[i]) != top) {
+                        lv_obj_move_to_index(s_amb_trails[i], (int32_t)top);
+                    }
+                }
                 lv_obj_clear_flag(s_amb_trails[i], LV_OBJ_FLAG_HIDDEN);
             } else {
                 lv_obj_add_flag(s_amb_trails[i], LV_OBJ_FLAG_HIDDEN);
@@ -3017,8 +3041,13 @@ static void render_ambient(void)
         img_src_if_changed(s_amb_planes[i], class_sprite(s_all[i].fcls));
         obj_set_pos_if_changed(s_amb_planes[i], x - 14, y - 14);   /* UIZOOM keeps the 28px box */
         img_set_angle_if_changed(s_amb_planes[i], (int16_t)(ptrk * 10));
-        img_recolor_if_changed(s_amb_planes[i],
-                               alt_color(s_all[i].alt_ft, s_all[i].ground));
+        img_recolor_if_changed(s_amb_planes[i], pcol);
+        if (sel && lbl0_idx >= 1) {
+            uint32_t top = lbl0_idx - 1;
+            if (lv_obj_get_index(s_amb_planes[i]) != top) {
+                lv_obj_move_to_index(s_amb_planes[i], (int32_t)top);
+            }
+        }
         lv_obj_clear_flag(s_amb_planes[i], LV_OBJ_FLAG_HIDDEN);
     }
 
@@ -3213,10 +3242,16 @@ static void amb_click_cb(lv_event_t *e)
         lv_indev_get_point(indev, &pt);
         /* no sprites on screen (no tile projection) -> nothing to pick */
         bool pickable = s_amb_view_ok || !s_home_ok;
+        bool smooth_on = settings_get()->smooth_motion;
         int best = -1, best_d2 = 48 * 48;
         for (int i = 0; pickable && i < s_all_count; i++) {
+            double lat = s_all[i].lat, lon = s_all[i].lon;
+            if (smooth_on && i < s_mot_count && s_mot[i].valid) {
+                lat = s_mot[i].disp_lat;
+                lon = s_mot[i].disp_lon;
+            }
             lv_coord_t x, y;
-            amb_proj(s_all[i].lat, s_all[i].lon, &x, &y);
+            amb_proj(lat, lon, &x, &y);
             int dx = pt.x - x, dy = pt.y - y;
             int d2 = dx * dx + dy * dy;
             if (d2 < best_d2) {
