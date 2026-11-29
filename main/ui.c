@@ -177,7 +177,10 @@ static bool view_shows_ships(void);
 /* Bundled world-map fallback image size (tiles replace it once rendered) */
 #define EMB_BASE_W  490
 #define EMB_BASE_H  245
-#define CYCLE_MS    6000
+#define CYCLE_MS      10000   /* auto-cycle interval on Radar */
+#define CYCLE_MAP_MS  10000   /* dwell on zoomed Route Map after 5 s world preview (15 s total) */
+#define EMB_WORLD_MS   5000   /* world-map overview duration before revealing zoomed route map */
+#define CYCLE_HOLD_MS 30000   /* pause auto-cycle after any manual touch/selection */
 static int        s_view_mode;
 static lv_timer_t *s_cycle_timer;
 static lv_timer_t *s_retro_timer;   /* 25 Hz sweep, paused when invisible */
@@ -200,6 +203,11 @@ static int           s_emb_missing;
 static char          s_emb_want_key[24];  /* key currently being rendered */
 static volatile bool s_emb_busy;
 static double        s_emb_bbox[4];       /* latmin, latmax, lonmin, lonmax */
+static lv_timer_t   *s_emb_reveal_timer;  /* 5 s world-map preview -> zoomed route reveal */
+static int64_t       s_emb_world_ms;      /* when current flight's world-map preview started */
+static bool          s_emb_ready;         /* zoomed tiles rendered, awaiting reveal */
+static tile_view_t   s_emb_pending_view;
+static char          s_emb_pending_key[24];
 
 /* Stats view */
 /* Full-screen ambient screensaver (map + planes + clock + weather) */
@@ -930,6 +938,12 @@ static void cycle_timer_cb(lv_timer_t *t)
         (settings_get()->wake_display && s_wake_ac_in_rad)) {
         return;
     }
+    if (s_view_mode == VIEW_MAP && (s_emb_busy || s_emb_ready)) {
+        return;   /* never jump flights while route tiles load or during 5 s world preview */
+    }
+    if (lv_disp_get_inactive_time(NULL) < CYCLE_HOLD_MS - 500) {
+        return;   /* hold for 30 s after any manual tap/selection */
+    }
     s_selected = (s_selected + 1) % s_shown_count;
     strlcpy(s_selected_hex, s_shown[s_selected].ac.hex, sizeof(s_selected_hex));
     render_list_selection();
@@ -966,12 +980,14 @@ static void apply_view(int mode)
     case VIEW_MAP:
         lv_obj_clear_flag(s_map_panel, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(s_mode_btn_label, LV_SYMBOL_GPS);   /* next: radar */
+        lv_timer_set_period(s_cycle_timer, CYCLE_MAP_MS);
         lv_timer_resume(s_cycle_timer);
         lv_timer_reset(s_cycle_timer);
         break;
     case VIEW_RADAR:
         lv_obj_clear_flag(s_radar_panel, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(s_mode_btn_label, LV_SYMBOL_BARS);  /* next: stats */
+        lv_timer_set_period(s_cycle_timer, CYCLE_MS);
         lv_timer_resume(s_cycle_timer);
         lv_timer_reset(s_cycle_timer);
         break;
@@ -1045,6 +1061,10 @@ static void emb_release(void)
      * nothing reallocates it, so freeing it here left the route map
      * blank for the rest of the session after the first time the view
      * was left (#69). Only forget what it shows. */
+    if (s_emb_reveal_timer != NULL) {
+        lv_timer_pause(s_emb_reveal_timer);
+    }
+    s_emb_ready = false;
     if (!s_emb_busy) {
         s_emb_view_ok = false;
         s_emb_key[0] = '\0';
@@ -1336,25 +1356,85 @@ static uint16_t *amb_canvas_borrow(void)
     return s_amb_tiles;
 }
 
+static void emb_reveal_apply(void)
+{
+    if (!s_emb_ready || s_emb_tiles == NULL) {
+        return;
+    }
+    s_emb_ready = false;
+    if (s_emb_reveal_timer != NULL) {
+        lv_timer_pause(s_emb_reveal_timer);
+    }
+    if (strcmp(s_emb_pending_key, s_emb_want_key) != 0) {
+        return;
+    }
+    s_emb_view = s_emb_pending_view;
+    s_emb_view_ok = true;
+    strlcpy(s_emb_key, s_emb_pending_key, sizeof(s_emb_key));
+    /* partial render (offline blip): keep it, retry in 20 s */
+    s_emb_missing = s_emb_view.missing;
+    s_emb_partial_ms = s_emb_view.missing > 0 ? esp_timer_get_time() / 1000 : 0;
+    s_emb_tiles_dsc.header.always_zero = 0;
+    s_emb_tiles_dsc.header.cf = LV_IMG_CF_TRUE_COLOR;
+    s_emb_tiles_dsc.header.w = EMB_RENDER_W;
+    s_emb_tiles_dsc.header.h = EMB_RENDER_H;
+    s_emb_tiles_dsc.data = (const uint8_t *)s_emb_tiles;
+    s_emb_tiles_dsc.data_size = (size_t)EMB_RENDER_W * EMB_RENDER_H * 2;
+    lv_img_set_src(s_emb_img, &s_emb_tiles_dsc);
+    if (EMB_MAP_W > EMB_RENDER_W) {
+        lv_img_set_zoom(s_emb_img, (uint16_t)(EMB_K * 256.0f + 0.5f));
+        lv_obj_set_pos(s_emb_img, EMB_MAP_W / 2 - EMB_RENDER_W / 2,
+                       EMB_MAP_H / 2 - EMB_RENDER_H / 2);
+    } else {
+        lv_img_set_zoom(s_emb_img, LV_IMG_ZOOM_NONE);
+        lv_obj_set_pos(s_emb_img, 0, 0);
+    }
+    lv_obj_invalidate(s_emb_img);
+    if (s_view_mode == VIEW_MAP) {
+        if (s_cycle_timer != NULL) {
+            /* 10 s dwell on the zoomed route/rain map starts once revealed */
+            lv_timer_reset(s_cycle_timer);
+        }
+        render_map_panel();
+    }
+}
+
+static void emb_reveal_cb(lv_timer_t *t)
+{
+    lv_timer_pause(t);
+    if (s_view_mode == VIEW_MAP) {
+        emb_reveal_apply();
+    }
+}
+
 static void emb_tiles_job(void)
 {
     char key[24];
     double b[4];
-    strlcpy(key, s_emb_want_key, sizeof(key));
-    memcpy(b, s_emb_bbox, sizeof(b));
-
-    uint16_t *scratch = amb_canvas_borrow();
-    bool in_place = scratch == NULL;
-    if (in_place) {
-        scratch = s_emb_tiles;
+    uint16_t *scratch = NULL;
+    bool in_place = false;
+    if (lvgl_port_lock(-1)) {
+        strlcpy(key, s_emb_want_key, sizeof(key));
+        memcpy(b, s_emb_bbox, sizeof(b));
+        scratch = amb_canvas_borrow();
+        in_place = scratch == NULL;
+        if (in_place) {
+            scratch = s_emb_tiles;
+        }
+        lvgl_port_unlock();
+    } else {
+        s_emb_busy = false;
+        return;
     }
+
     tile_view_t view;
     bool ok = scratch != NULL &&
               tilemap_render(scratch, EMB_RENDER_W, EMB_RENDER_H,
                              b[0], b[1], b[2], b[3], &view);
 
     if (lvgl_port_lock(-1)) {
-        if (ok && strcmp(key, s_emb_want_key) == 0) {
+        bool stale = strcmp(key, s_emb_want_key) != 0;
+        if (ok && !stale) {
             if (s_emb_view_ok && strcmp(key, s_emb_key) == 0 &&
                 view.missing > s_emb_missing) {
                 s_emb_partial_ms = esp_timer_get_time() / 1000;   /* retry later */
@@ -1372,35 +1452,29 @@ static void emb_tiles_job(void)
             if (!in_place) {
                 memcpy(s_emb_tiles, scratch, (size_t)EMB_RENDER_W * EMB_RENDER_H * 2);
             }
-            s_emb_view = view;
-            s_emb_view_ok = true;
-            strlcpy(s_emb_key, key, sizeof(s_emb_key));
-            /* partial render (offline blip): keep it, retry in 20 s */
-            s_emb_missing = view.missing;
-            s_emb_partial_ms = view.missing > 0 ? esp_timer_get_time() / 1000 : 0;
-            s_emb_tiles_dsc.header.always_zero = 0;
-            s_emb_tiles_dsc.header.cf = LV_IMG_CF_TRUE_COLOR;
-            s_emb_tiles_dsc.header.w = EMB_RENDER_W;
-            s_emb_tiles_dsc.header.h = EMB_RENDER_H;
-            s_emb_tiles_dsc.data = (const uint8_t *)s_emb_tiles;
-            s_emb_tiles_dsc.data_size = (size_t)EMB_RENDER_W * EMB_RENDER_H * 2;
-            lv_img_set_src(s_emb_img, &s_emb_tiles_dsc);
-            if (EMB_MAP_W > EMB_RENDER_W) {
-                lv_img_set_zoom(s_emb_img, (uint16_t)(EMB_K * 256.0f + 0.5f));
-                lv_obj_set_pos(s_emb_img, EMB_MAP_W / 2 - EMB_RENDER_W / 2,
-                               EMB_MAP_H / 2 - EMB_RENDER_H / 2);
-            } else {
-                lv_img_set_zoom(s_emb_img, LV_IMG_ZOOM_NONE);
-                lv_obj_set_pos(s_emb_img, 0, 0);
-            }
-            lv_obj_invalidate(s_emb_img);
-            if (s_view_mode == VIEW_MAP) {
+            s_emb_pending_view = view;
+            strlcpy(s_emb_pending_key, key, sizeof(s_emb_pending_key));
+            s_emb_ready = true;
+        }
+        s_emb_busy = false;
+        if (s_view_mode == VIEW_MAP) {
+            if (ok) {
+                int64_t elapsed = esp_timer_get_time() / 1000 - s_emb_world_ms;
+                if (elapsed >= EMB_WORLD_MS || s_emb_reveal_timer == NULL) {
+                    emb_reveal_apply();
+                } else {
+                    lv_timer_set_period(s_emb_reveal_timer, (uint32_t)(EMB_WORLD_MS - elapsed));
+                    lv_timer_reset(s_emb_reveal_timer);
+                    lv_timer_resume(s_emb_reveal_timer);
+                }
+            } else if (stale) {
                 render_map_panel();
             }
         }
         lvgl_port_unlock();
+    } else {
+        s_emb_busy = false;
     }
-    s_emb_busy = false;
 }
 
 /* Kick off (or keep) the tile view for the currently selected flight. */
@@ -1414,12 +1488,20 @@ static void emb_tiles_want(const aircraft_t *ac, const route_info_t *rt)
     }
     bool emb_stale = s_emb_partial_ms != 0 &&
                      esp_timer_get_time() / 1000 - s_emb_partial_ms > 20000;
-    if ((strcmp(key, s_emb_key) == 0 && !emb_stale) || s_emb_busy) {
+    if (!s_emb_busy && s_emb_view_ok && strcmp(key, s_emb_key) == 0 && !emb_stale) {
+        return;
+    }
+    if ((s_emb_busy || s_emb_ready) && strcmp(key, s_emb_want_key) == 0) {
         return;
     }
 
-    /* fall back to the bundled map while tiles load */
+    /* show bundled world map for 5 s while zoomed route/rain tiles load */
+    if (s_emb_reveal_timer != NULL) {
+        lv_timer_pause(s_emb_reveal_timer);
+    }
+    s_emb_ready = false;
     s_emb_view_ok = false;
+    s_emb_world_ms = esp_timer_get_time() / 1000;
     const lv_img_dsc_t *fallback = ui_map_get_image_small();
     if (fallback != NULL) {
         lv_img_set_src(s_emb_img, fallback);
@@ -1458,10 +1540,12 @@ static void emb_tiles_want(const aircraft_t *ac, const route_info_t *rt)
     s_emb_bbox[3] = lonmax + mlon;
 
     strlcpy(s_emb_want_key, key, sizeof(s_emb_want_key));
-    s_emb_busy = true;
-    if (!tilemap_worker_submit(emb_tiles_job)) {
-        ESP_LOGE(TAG, "emb tiles: worker queue full");
-        s_emb_busy = false;
+    if (!s_emb_busy) {
+        s_emb_busy = true;
+        if (!tilemap_worker_submit(emb_tiles_job)) {
+            ESP_LOGE(TAG, "emb tiles: worker queue full");
+            s_emb_busy = false;
+        }
     }
 }
 
@@ -1875,10 +1959,16 @@ static void radar_zoom_cb(lv_event_t *e)
     }
     s_radar_zoom = z;
     radar_tiles_want();
+    if (s_cycle_timer != NULL) {
+        lv_timer_reset(s_cycle_timer);
+    }
 }
 
 static void radar_dot_cb(lv_event_t *e)
 {
+    if (s_cycle_timer != NULL) {
+        lv_timer_reset(s_cycle_timer);
+    }
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     if (i < 0 || i >= s_all_count || s_all[i].callsign[0] == '\0') {
         return;
@@ -1901,7 +1991,6 @@ static void radar_dot_cb(lv_event_t *e)
                 lv_obj_scroll_to_view(s_list_rows[row], LV_ANIM_ON);
             }
             render_radar_panel();
-            lv_timer_reset(s_cycle_timer);
             return;
         }
     }
@@ -4579,6 +4668,8 @@ void ui_init(void)
     }
     s_cycle_timer = lv_timer_create(cycle_timer_cb, CYCLE_MS, NULL);
     lv_timer_pause(s_cycle_timer);
+    s_emb_reveal_timer = lv_timer_create(emb_reveal_cb, EMB_WORLD_MS, NULL);
+    lv_timer_pause(s_emb_reveal_timer);
     lv_timer_create(clock_timer_cb, 5000, NULL);
     lv_timer_create(logo_tick_cb, 500, NULL);
     lv_timer_create(idle_timer_cb, 10000, NULL);
