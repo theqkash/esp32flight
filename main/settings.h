@@ -82,6 +82,7 @@ typedef struct {
     int8_t  view_min_elev;    /* degrees above the horizon (roofs, trees) */
     bool    amb_no_labels;    /* sky screensaver: planes without callsign labels (#58) */
     uint8_t view_mask;        /* views in the header cycle, bit = view, 0 = all (#63) */
+    bool    smooth_motion;    /* dead-reckon + blend aircraft positions between polls */
 } settings_t;
 
 /* Load from NVS (menuconfig values as first-boot defaults). Call once at

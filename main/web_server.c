@@ -278,6 +278,8 @@ static const char INDEX_HTML[] =
 "<div class='help'>Lifts the dark map style for readability. New tiles only; the device reloads its map after a restart.</div></div>"
 "<div><label>Map on retro radar</label><select id='c_retro_map'><option value='0'>off</option><option value='1'>on</option></select>"
 "<div class='help'>Your map under the sweep: coastlines on CARTO tiles, a phosphor rendering on OpenStreetMap or a custom server.</div></div>"
+"<div><label>Smooth aircraft motion</label><select id='c_smooth_motion'><option value='0'>off (default)</option><option value='1'>on</option></select>"
+"<div class='help'>Smoothly interpolates positions between polls (FR24 style, ~8 s behind live).</div></div>"
 "<div><label>12-hour clock (AM/PM)</label><select id='c_clock_12h'><option value='0'>24 h</option><option value='1'>12 h AM/PM</option></select></div>"
 "<div><label>Brightness control</label><select id='c_brightness_ctl'><option value='0'>off (default)</option><option value='1'>on</option></select>"
 "<div class='help'>Master switch for backlight dimming. Off keeps stock full-brightness behavior on every board.</div></div>"
@@ -610,6 +612,7 @@ static const char INDEX_HTML[] =
 "c.show_route=document.getElementById('c_show_route').value==='1';"
 "c.map_light=document.getElementById('c_map_light').value==='1';"
 "c.retro_map=document.getElementById('c_retro_map').value==='1';"
+"c.smooth_motion=document.getElementById('c_smooth_motion').value==='1';"
 "c.clock_12h=document.getElementById('c_clock_12h').value==='1';"
 "c.brightness_ctl=document.getElementById('c_brightness_ctl').value==='1';"
 "c.brightness=Math.min(100,Math.max(5,+document.getElementById('c_brightness').value||100));"
@@ -768,6 +771,7 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "brightness_ctl", c->brightness_ctl);
     cJSON_AddBoolToObject(root, "map_light", c->map_light);
     cJSON_AddBoolToObject(root, "retro_map", c->retro_map);
+    cJSON_AddBoolToObject(root, "smooth_motion", c->smooth_motion);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     {
         int used, limit;
@@ -884,6 +888,7 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "brightness_ctl", c->brightness_ctl);
     cJSON_AddBoolToObject(root, "map_light", c->map_light);
     cJSON_AddBoolToObject(root, "retro_map", c->retro_map);
+    cJSON_AddBoolToObject(root, "smooth_motion", c->smooth_motion);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     cJSON_AddNumberToObject(root, "fa_limit", c->fa_limit);
     cJSON_AddBoolToObject(root, "pin_nearest", c->pin_nearest);
@@ -991,6 +996,9 @@ static esp_err_t config_post(httpd_req_t *req)
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "retro_map")))) {
         c->retro_map = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "smooth_motion")))) {
+        c->smooth_motion = cJSON_IsTrue(j);
     }
     if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "amb_style")))) {
         c->amb_style = j->valueint == 1 ? 1 : 0;

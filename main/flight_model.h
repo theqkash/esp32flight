@@ -38,6 +38,8 @@ typedef struct {
     int    alt_baro_ft;
     float  gs_kts;
     float  track_deg;
+    float  track_rate_dps;              /* turn rate deg/s, 0 if unknown */
+    float  seen_pos_s;                  /* position age in seconds, 0 if unknown */
     int    baro_rate_fpm;
     float  dist_nm;                     /* distance from query point ("dst") */
     float  dir_deg;                     /* bearing from query point ("dir") */

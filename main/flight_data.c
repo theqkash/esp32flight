@@ -161,6 +161,18 @@ static void parse_aircraft(const cJSON *jac, aircraft_t *ac)
     if ((j = cJSON_GetObjectItem(jac, "track")) && cJSON_IsNumber(j)) {
         ac->track_deg = (float)j->valuedouble;
     }
+    if ((j = cJSON_GetObjectItem(jac, "track_rate")) && cJSON_IsNumber(j)) {
+        float r = (float)j->valuedouble;
+        if (r > 10.0f) r = 10.0f;
+        if (r < -10.0f) r = -10.0f;
+        ac->track_rate_dps = r;
+    }
+    if ((j = cJSON_GetObjectItem(jac, "seen_pos")) && cJSON_IsNumber(j)) {
+        float sp = (float)j->valuedouble;
+        if (sp < 0.0f) sp = 0.0f;
+        if (sp > 60.0f) sp = 60.0f;
+        ac->seen_pos_s = sp;
+    }
     if (((j = cJSON_GetObjectItem(jac, "baro_rate")) ||
          (j = cJSON_GetObjectItem(jac, "vert_rate"))) && cJSON_IsNumber(j)) {
         ac->baro_rate_fpm = (int)j->valuedouble;
@@ -500,6 +512,7 @@ esp_err_t flight_fetch_nearby(double lat, double lon, int radius_nm, aircraft_li
             }
             localize_and_filter(out, lat, lon, radius_nm);
             qsort(out->ac, out->count, sizeof(aircraft_t), cmp_by_dist);
+            out->fetched_at_ms = esp_timer_get_time() / 1000;
             return ESP_OK;
         }
         ESP_LOGW(TAG, "local receiver failed (%s), falling back to internet",
@@ -510,6 +523,7 @@ esp_err_t flight_fetch_nearby(double lat, double lon, int radius_nm, aircraft_li
     if (err == ESP_OK) {
         localize_and_filter(out, lat, lon, radius_nm);
         qsort(out->ac, out->count, sizeof(aircraft_t), cmp_by_dist);
+        out->fetched_at_ms = esp_timer_get_time() / 1000;
     }
     return err;
 }

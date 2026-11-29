@@ -60,6 +60,7 @@ static lv_obj_t *s_dd_amb_style;
 static lv_obj_t *s_sw_map_light;
 static lv_obj_t *s_sw_ladsb;
 static lv_obj_t *s_sw_retro_map;
+static lv_obj_t *s_sw_smooth;
 static lv_obj_t *s_slider_radius, *s_radius_label;
 
 static bool s_scan_busy;
@@ -391,6 +392,7 @@ static void save_cb(lv_event_t *e)
     cfg->amb_style = (uint8_t)lv_dropdown_get_selected(s_dd_amb_style);
     cfg->map_light = lv_obj_has_state(s_sw_map_light, LV_STATE_CHECKED);
     cfg->retro_map = lv_obj_has_state(s_sw_retro_map, LV_STATE_CHECKED);
+    cfg->smooth_motion = lv_obj_has_state(s_sw_smooth, LV_STATE_CHECKED);
     {
         int u = lv_dropdown_get_selected(s_dd_units);
         cfg->metric_units = u == 2;
@@ -845,6 +847,7 @@ void ui_settings_open(void)
     s_sw_map_light = add_switch(p, L()->map_light_lbl, 0, 596, cfg->map_light);
     s_sw_retro_map = add_switch(p, L()->retro_map_lbl, 380, 596, cfg->retro_map);
     s_sw_clk12 = add_switch(p, L()->clk12_lbl, 0, 648, cfg->clock_12h);
+    s_sw_smooth = add_switch(p, L()->smooth_motion_lbl, 0, 700, cfg->smooth_motion);
     s_slider_bright = NULL;
     s_sw_brightctl = NULL;
 #ifndef APKFLIGHT
