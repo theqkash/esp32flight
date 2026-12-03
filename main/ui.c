@@ -236,6 +236,7 @@ static char s_amb_sel_cs[9];   /* callsign picked by tapping its sprite */
 typedef struct {
     char   hex[ICAO_HEX_LEN];
     char   callsign[9];
+    char   type_icao[TYPE_ICAO_LEN];
     double lat, lon;
     float  track, gs_kts, track_rate_dps, seen_pos_s;
     float  dist_nm, dir_deg;
@@ -559,6 +560,7 @@ static lv_obj_t *s_radar_panel;
 static lv_obj_t *s_radar_dots[MAX_AIRCRAFT];
 static flight_card_t s_radar_card;
 static bool s_radar_bub_off = true;   /* hidden until user selects a plane on Radar */
+static char s_radar_ext_hex[ICAO_HEX_LEN]; /* tapped Radar plane outside radius_nm */
 static lv_obj_t *s_radar_range;
 static lv_obj_t *s_radar_img;
 static lv_obj_t *s_radar_rings[3];
@@ -920,6 +922,7 @@ static void row_click_cb(lv_event_t *e)
         if (si < s_row_ship_count) {
             s_sel_ship_mmsi = s_row_ships[si].mmsi;
             s_radar_bub_off = true;
+            s_radar_ext_hex[0] = '\0';
             render_list_selection();
             if (s_view_mode != VIEW_DETAIL) {
                 lv_timer_reset(s_cycle_timer);
@@ -933,11 +936,12 @@ static void row_click_cb(lv_event_t *e)
     if (idx >= 0 && idx < s_list_plane_rows) {
         int next = s_row_plane_idx[idx];
         if (s_view_mode == VIEW_RADAR) {
-            if (!was_ship && next == s_selected) {
+            if (!was_ship && s_radar_ext_hex[0] == '\0' && next == s_selected) {
                 s_radar_bub_off = !s_radar_bub_off;
             } else {
                 s_radar_bub_off = false;
             }
+            s_radar_ext_hex[0] = '\0';
         }
         s_selected = next;
         strlcpy(s_selected_hex, s_shown[s_selected].ac.hex, sizeof(s_selected_hex));
@@ -962,11 +966,9 @@ static void cycle_timer_cb(lv_timer_t *t)
     if (lv_disp_get_inactive_time(NULL) < CYCLE_HOLD_MS - 500) {
         return;   /* hold for 30 s after any manual tap/selection */
     }
+    s_radar_ext_hex[0] = '\0';
     s_selected = (s_selected + 1) % s_shown_count;
     strlcpy(s_selected_hex, s_shown[s_selected].ac.hex, sizeof(s_selected_hex));
-    if (s_view_mode == VIEW_RADAR) {
-        s_radar_bub_off = true;   /* keep Radar map clean during auto-cycle */
-    }
     render_list_selection();
     render_right();
     /* keep the cycled aircraft visible in the list */
@@ -1007,6 +1009,7 @@ static void apply_view(int mode)
         break;
     case VIEW_RADAR:
         s_radar_bub_off = true;
+        s_radar_ext_hex[0] = '\0';
         lv_obj_clear_flag(s_radar_panel, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(s_mode_btn_label, LV_SYMBOL_BARS);  /* next: stats */
         lv_timer_set_period(s_cycle_timer, CYCLE_MS);
@@ -1992,17 +1995,19 @@ static void radar_dot_cb(lv_event_t *e)
         lv_timer_reset(s_cycle_timer);
     }
     int i = (int)(intptr_t)lv_event_get_user_data(e);
-    if (i < 0 || i >= s_all_count || s_all[i].callsign[0] == '\0') {
+    if (i < 0 || i >= s_all_count) {
         return;
     }
     for (int j = 0; j < s_shown_count; j++) {
-        if (strcmp(s_shown[j].ac.callsign, s_all[i].callsign) == 0) {
-            if (j == s_selected && s_sel_ship_mmsi == 0) {
-                /* second tap on the selected plane toggles the bubble away */
+        if ((s_all[i].hex[0] && strcmp(s_shown[j].ac.hex, s_all[i].hex) == 0) ||
+            (s_all[i].callsign[0] && strcmp(s_shown[j].ac.callsign, s_all[i].callsign) == 0)) {
+            if (j == s_selected && s_sel_ship_mmsi == 0 && s_radar_ext_hex[0] == '\0') {
+                /* second tap on the selected plane toggles the info card away */
                 s_radar_bub_off = !s_radar_bub_off;
                 render_radar_panel();
                 return;
             }
+            s_radar_ext_hex[0] = '\0';
             s_radar_bub_off = false;
             s_sel_ship_mmsi = 0;
             s_selected = j;
@@ -2016,6 +2021,17 @@ static void radar_dot_cb(lv_event_t *e)
             return;
         }
     }
+    /* Tapped a visible plane outside radius_nm (not in s_shown): inspect it on Radar. */
+    if (s_all[i].hex[0] == '\0') {
+        return;
+    }
+    if (strcmp(s_radar_ext_hex, s_all[i].hex) == 0) {
+        s_radar_bub_off = !s_radar_bub_off;
+    } else {
+        strlcpy(s_radar_ext_hex, s_all[i].hex, sizeof(s_radar_ext_hex));
+        s_radar_bub_off = false;
+    }
+    render_radar_panel();
 }
 
 static lv_obj_t *make_trail_line(lv_obj_t *parent)
@@ -2790,6 +2806,18 @@ static void render_radar_panel(void)
 
     const aircraft_t *selac = (s_selected >= 0 && s_selected < s_shown_count)
                                   ? &s_shown[s_selected].ac : NULL;
+    const amb_target_t *ext_ac = NULL;
+    if (s_radar_ext_hex[0]) {
+        for (int i = 0; i < s_all_count; i++) {
+            if (strcmp(s_all[i].hex, s_radar_ext_hex) == 0) {
+                ext_ac = &s_all[i];
+                break;
+            }
+        }
+        if (ext_ac == NULL) {
+            s_radar_ext_hex[0] = '\0';
+        }
+    }
     bool planes_on = view_shows_planes();
     bool trails_on = settings_get()->show_trails && s_radar_trail_pts != NULL;
     bool smooth_on = settings_get()->smooth_motion;
@@ -2823,17 +2851,23 @@ static void render_radar_panel(void)
                 dnm = (float)(geo_haversine_km(s_home_lat, s_home_lon, plat, plon) / 1.852);
                 bdeg = (float)geo_bearing_deg(s_home_lat, s_home_lon, plat, plon);
             }
-            float frac = dnm / (float)radius_nm;
-            if (frac > 1.0f) {
-                frac = 1.0f;
+            if (dnm > (float)radius_nm) {
+                lv_obj_add_flag(s_radar_dots[i], LV_OBJ_FLAG_HIDDEN);
+                if (s_radar_trails[i] != NULL) {
+                    lv_obj_add_flag(s_radar_trails[i], LV_OBJ_FLAG_HIDDEN);
+                }
+                continue;
             }
+            float frac = dnm / (float)radius_nm;
             float rad = bdeg * (float)M_PI / 180.0f;
             x = RADAR_CX + (int)(sinf(rad) * frac * RADAR_R);
             y = RADAR_CY - (int)(cosf(rad) * frac * RADAR_R);
         }
-        bool sel = selac != NULL &&
-                   ((selac->hex[0] && strcmp(t->hex, selac->hex) == 0) ||
-                    (selac->callsign[0] && strcmp(t->callsign, selac->callsign) == 0));
+        bool sel = ext_ac != NULL
+                       ? (t == ext_ac)
+                       : (selac != NULL &&
+                          ((selac->hex[0] && strcmp(t->hex, selac->hex) == 0) ||
+                           (selac->callsign[0] && strcmp(t->callsign, selac->callsign) == 0)));
         lv_color_t pcol = sel ? COL_SEL_PLANE : alt_color(t->alt_ft, t->ground);
         uint32_t bub_idx = s_radar_card.box != NULL ? lv_obj_get_index(s_radar_card.box) : 0;
         if (trails_on && s_radar_trails[i] != NULL) {
@@ -2904,7 +2938,36 @@ static void render_radar_panel(void)
         }
         lv_obj_clear_flag(s_radar_dots[i], LV_OBJ_FLAG_HIDDEN);
     }
-    if (planes_on && selac != NULL && !s_radar_bub_off && s_radar_card.box != NULL) {
+    if (planes_on && ext_ac != NULL && !s_radar_bub_off && s_radar_card.box != NULL) {
+        const route_info_t *ert = routes_get_cached(ext_ac->callsign);
+        if (ert != NULL && !ert->valid) {
+            ert = NULL;
+        }
+        const char *airline = (ert != NULL && ert->airline_name[0]) ? ert->airline_name : "";
+        const char *lcode = NULL;
+        char prefix[4] = {0};
+        if (ert != NULL && ert->airline_icao[0]) {
+            lcode = ert->airline_icao;
+        } else if (isalpha((unsigned char)ext_ac->callsign[0]) &&
+                   isalpha((unsigned char)ext_ac->callsign[1]) &&
+                   isalpha((unsigned char)ext_ac->callsign[2])) {
+            memcpy(prefix, ext_ac->callsign, 3);
+            lcode = prefix;
+        }
+        if (!airline[0] && lcode != NULL) {
+            const char *an = airlines_get_cached(lcode);
+            if (an != NULL) {
+                airline = an;
+            }
+        }
+        flight_card_update(&s_radar_card,
+                           ext_ac->callsign[0] ? ext_ac->callsign : ext_ac->hex,
+                           airline, ext_ac->type_icao, lcode, ert,
+                           ext_ac->lat, ext_ac->lon, true,
+                           ext_ac->alt_ft, ext_ac->ground,
+                           ext_ac->gs_kts, ext_ac->dist_nm);
+        lv_obj_clear_flag(s_radar_card.box, LV_OBJ_FLAG_HIDDEN);
+    } else if (planes_on && selac != NULL && !s_radar_bub_off && s_radar_card.box != NULL) {
         const route_info_t *srt = s_shown[s_selected].route.callsign[0] &&
                                   s_shown[s_selected].route.valid
                                       ? &s_shown[s_selected].route : NULL;
@@ -3310,7 +3373,7 @@ static void render_ambient(void)
                                   : (rt != NULL ? rt->airline_name : "");
             const char *tstr = sf != NULL
                                    ? (sf->ac.type_desc[0] ? sf->ac.type_desc : sf->ac.type_icao)
-                                   : "";
+                                   : at->type_icao;
             const char *lcode = NULL;
             char prefix[4] = {0};
             if (sf != NULL) {
@@ -3322,6 +3385,12 @@ static void render_ambient(void)
                        isalpha((unsigned char)at->callsign[2])) {
                 memcpy(prefix, at->callsign, 3);
                 lcode = prefix;
+            }
+            if (!airline[0] && lcode != NULL) {
+                const char *an = airlines_get_cached(lcode);
+                if (an != NULL) {
+                    airline = an;
+                }
             }
             flight_card_update(&s_amb_card,
                                at->callsign[0] ? at->callsign : at->hex,
@@ -3722,6 +3791,7 @@ static void wake_display_eval(bool from_poll)
                 apply_view(VIEW_RADAR);
             }
             s_sel_ship_mmsi = 0;
+            s_radar_ext_hex[0] = '\0';
             s_selected = 0;
             strlcpy(s_selected_hex, s_shown[0].ac.hex, sizeof(s_selected_hex));
             s_radar_bub_off = false;
@@ -4697,8 +4767,14 @@ static void motion_tick_cb(lv_timer_t *timer)
                     dnm = (float)(geo_haversine_km(s_home_lat, s_home_lon, lat, lon) / 1.852);
                     bdeg = (float)geo_bearing_deg(s_home_lat, s_home_lon, lat, lon);
                 }
+                if (dnm > (float)radius_nm) {
+                    lv_obj_add_flag(s_radar_dots[i], LV_OBJ_FLAG_HIDDEN);
+                    if (s_radar_trails[i] != NULL) {
+                        lv_obj_add_flag(s_radar_trails[i], LV_OBJ_FLAG_HIDDEN);
+                    }
+                    continue;
+                }
                 float frac = dnm / (float)radius_nm;
-                if (frac > 1.0f) frac = 1.0f;
                 float rad = bdeg * (float)M_PI / 180.0f;
                 x = RADAR_CX + (int)(sinf(rad) * frac * RADAR_R);
                 y = RADAR_CY - (int)(cosf(rad) * frac * RADAR_R);
@@ -5271,6 +5347,7 @@ void ui_update(const aircraft_list_t *list)
         amb_target_t *t = &s_all[s_all_count++];
         strlcpy(t->hex, list->ac[i].hex, sizeof(t->hex));
         strlcpy(t->callsign, list->ac[i].callsign, sizeof(t->callsign));
+        strlcpy(t->type_icao, list->ac[i].type_icao, sizeof(t->type_icao));
         t->lat = list->ac[i].lat;
         t->lon = list->ac[i].lon;
         t->track = list->ac[i].track_deg;
@@ -5284,7 +5361,18 @@ void ui_update(const aircraft_list_t *list)
         t->fcls = (uint8_t)flight_sprite(&list->ac[i]);
     }
     motion_sync_from_all(list->fetched_at_ms);
-    s_shown_count = list->count < MAX_SHOWN ? list->count : MAX_SHOWN;
+    /* Left list / Detail / Route Map / Auto-cycle stay scoped to radius_nm
+     * (except Track mode, which follows a single flight at any distance). */
+    const settings_t *ucfg = settings_get();
+    bool track_single = ucfg->track_on && ucfg->track_id[0] && list->count == 1;
+    int scoped = 0;
+    for (int i = 0; i < list->count && scoped < MAX_SHOWN; i++) {
+        if (!track_single && list->ac[i].dist_nm > (float)ucfg->radius_nm) {
+            break;
+        }
+        scoped++;
+    }
+    s_shown_count = scoped;
     for (int i = 0; i < s_shown_count; i++) {
         s_shown[i].ac = list->ac[i];
         const route_info_t *rt = routes_get_cached(list->ac[i].callsign);
