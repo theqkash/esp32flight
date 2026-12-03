@@ -12,6 +12,8 @@ esp_err_t weather_fetch(double lat, double lon, weather_t *out)
 {
     out->valid = false;
     out->has_offset = false;
+    out->has_elev = false;
+    out->elev_m = 0;
 
     char url[224];
     snprintf(url, sizeof(url),
@@ -39,6 +41,11 @@ esp_err_t weather_fetch(double lat, double lon, weather_t *out)
     if (cJSON_IsNumber(jo)) {
         out->utc_offset_s = (int)jo->valuedouble;
         out->has_offset = true;
+    }
+    const cJSON *je = cJSON_GetObjectItem(root, "elevation");
+    if (cJSON_IsNumber(je)) {
+        out->elev_m = (int)(je->valuedouble + 0.5);
+        out->has_elev = true;
     }
     const cJSON *cur = cJSON_GetObjectItem(root, "current");
     const cJSON *jt = cur ? cJSON_GetObjectItem(cur, "temperature_2m") : NULL;

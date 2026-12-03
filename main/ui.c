@@ -33,6 +33,7 @@
 #include "rainviewer.h"
 #include "trails.h"
 #include "tz.h"
+#include "weather.h"
 #include "ui_map.h"
 #include "ui_settings.h"
 
@@ -228,8 +229,51 @@ typedef struct {
     lv_obj_t *stats;
 } flight_card_t;
 
+#define MAX_MAP_AIRPORTS 16
+#define APT_WX_CACHE_N    8
+#define APT_WX_TTL_MS    (10 * 60 * 1000)
+
+typedef struct {
+    lv_obj_t *box;
+    lv_obj_t *title;
+    lv_obj_t *sub;
+    lv_obj_t *rwys;
+    lv_obj_t *metar;
+    lv_obj_t *inbound;
+    lv_obj_t *outbound;
+} apt_card_t;
+
+typedef struct {
+    char   icao[5];
+    char   iata[4];
+    double lat, lon;
+} map_apt_t;
+
+typedef struct {
+    char      icao[5];
+    int64_t   fetched_ms;
+    weather_t wx;
+} apt_wx_entry_t;
+
+static apt_wx_entry_t s_apt_wx[APT_WX_CACHE_N];
+static char           s_apt_want_icao[5];
+static double         s_apt_want_lat, s_apt_want_lon;
+static volatile bool  s_apt_wx_busy;
+static char           s_apt_tag_q[MAX_MAP_AIRPORTS][5];
+static int            s_apt_tag_qn;
+static volatile bool  s_apt_tag_busy;
+static char           s_det_icao[5];
+static airport_t      s_det_ap;
+static char           s_det_rwy[160];
+
 static lv_obj_t *s_amb_ring, *s_amb_home;
+static lv_obj_t *s_amb_apts[MAX_MAP_AIRPORTS];
+static map_apt_t s_amb_apt_list[MAX_MAP_AIRPORTS];
+static int       s_amb_apt_count;
+static bool      s_amb_apt_built;
+static char      s_amb_apt_icao[5];
 static flight_card_t s_amb_card;
+static apt_card_t    s_amb_apt_card;
 static bool s_amb_retro;          /* overlay currently hosts the retro panel */
 static bool s_retro_was_hidden;
 static char s_amb_sel_cs[9];   /* callsign picked by tapping its sprite */
@@ -559,8 +603,14 @@ static lv_obj_t *s_gear_label;
 static lv_obj_t *s_radar_panel;
 static lv_obj_t *s_radar_dots[MAX_AIRCRAFT];
 static flight_card_t s_radar_card;
+static apt_card_t    s_radar_apt_card;
 static bool s_radar_bub_off = true;   /* hidden until user selects a plane on Radar */
 static char s_radar_ext_hex[ICAO_HEX_LEN]; /* tapped Radar plane outside radius_nm */
+static lv_obj_t *s_radar_apts[MAX_MAP_AIRPORTS];
+static map_apt_t s_radar_apt_list[MAX_MAP_AIRPORTS];
+static int       s_radar_apt_count;
+static char      s_radar_apt_key[48];
+static char      s_radar_apt_icao[5];
 static lv_obj_t *s_radar_range;
 static lv_obj_t *s_radar_img;
 static lv_obj_t *s_radar_rings[3];
@@ -923,6 +973,7 @@ static void row_click_cb(lv_event_t *e)
             s_sel_ship_mmsi = s_row_ships[si].mmsi;
             s_radar_bub_off = true;
             s_radar_ext_hex[0] = '\0';
+            s_radar_apt_icao[0] = '\0';
             render_list_selection();
             if (s_view_mode != VIEW_DETAIL) {
                 lv_timer_reset(s_cycle_timer);
@@ -936,12 +987,14 @@ static void row_click_cb(lv_event_t *e)
     if (idx >= 0 && idx < s_list_plane_rows) {
         int next = s_row_plane_idx[idx];
         if (s_view_mode == VIEW_RADAR) {
-            if (!was_ship && s_radar_ext_hex[0] == '\0' && next == s_selected) {
+            if (!was_ship && s_radar_ext_hex[0] == '\0' && s_radar_apt_icao[0] == '\0' &&
+                next == s_selected) {
                 s_radar_bub_off = !s_radar_bub_off;
             } else {
                 s_radar_bub_off = false;
             }
             s_radar_ext_hex[0] = '\0';
+            s_radar_apt_icao[0] = '\0';
         }
         s_selected = next;
         strlcpy(s_selected_hex, s_shown[s_selected].ac.hex, sizeof(s_selected_hex));
@@ -1010,6 +1063,7 @@ static void apply_view(int mode)
     case VIEW_RADAR:
         s_radar_bub_off = true;
         s_radar_ext_hex[0] = '\0';
+        s_radar_apt_icao[0] = '\0';
         lv_obj_clear_flag(s_radar_panel, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(s_mode_btn_label, LV_SYMBOL_BARS);  /* next: stats */
         lv_timer_set_period(s_cycle_timer, CYCLE_MS);
@@ -2001,13 +2055,15 @@ static void radar_dot_cb(lv_event_t *e)
     for (int j = 0; j < s_shown_count; j++) {
         if ((s_all[i].hex[0] && strcmp(s_shown[j].ac.hex, s_all[i].hex) == 0) ||
             (s_all[i].callsign[0] && strcmp(s_shown[j].ac.callsign, s_all[i].callsign) == 0)) {
-            if (j == s_selected && s_sel_ship_mmsi == 0 && s_radar_ext_hex[0] == '\0') {
+            if (j == s_selected && s_sel_ship_mmsi == 0 &&
+                s_radar_ext_hex[0] == '\0' && s_radar_apt_icao[0] == '\0') {
                 /* second tap on the selected plane toggles the info card away */
                 s_radar_bub_off = !s_radar_bub_off;
                 render_radar_panel();
                 return;
             }
             s_radar_ext_hex[0] = '\0';
+            s_radar_apt_icao[0] = '\0';
             s_radar_bub_off = false;
             s_sel_ship_mmsi = 0;
             s_selected = j;
@@ -2025,11 +2081,30 @@ static void radar_dot_cb(lv_event_t *e)
     if (s_all[i].hex[0] == '\0') {
         return;
     }
-    if (strcmp(s_radar_ext_hex, s_all[i].hex) == 0) {
+    if (strcmp(s_radar_ext_hex, s_all[i].hex) == 0 && s_radar_apt_icao[0] == '\0') {
         s_radar_bub_off = !s_radar_bub_off;
     } else {
+        s_radar_apt_icao[0] = '\0';
         strlcpy(s_radar_ext_hex, s_all[i].hex, sizeof(s_radar_ext_hex));
         s_radar_bub_off = false;
+    }
+    render_radar_panel();
+}
+
+static void radar_apt_cb(lv_event_t *e)
+{
+    if (s_cycle_timer != NULL) {
+        lv_timer_reset(s_cycle_timer);
+    }
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (i < 0 || i >= s_radar_apt_count || s_radar_apt_list[i].icao[0] == '\0') {
+        return;
+    }
+    if (strcmp(s_radar_apt_icao, s_radar_apt_list[i].icao) == 0) {
+        s_radar_apt_icao[0] = '\0';
+    } else {
+        strlcpy(s_radar_apt_icao, s_radar_apt_list[i].icao, sizeof(s_radar_apt_icao));
+        s_radar_bub_off = true;
     }
     render_radar_panel();
 }
@@ -2205,6 +2280,636 @@ static void flight_card_update(flight_card_t *c, const char *callsign,
     label_set_if_changed(c->stats, sbuf);
 }
 
+static void render_ambient(void);
+
+static lv_obj_t *make_apt_tag(lv_obj_t *parent, bool clickable, lv_event_cb_t cb, int idx)
+{
+    lv_obj_t *l = make_label(parent, UIFONT(&lv_font_montserrat_12, &font_pl_8),
+                             lv_color_hex(0x5eead4));
+    lv_obj_set_style_bg_color(l, lv_color_hex(0x0b0f1a), 0);
+    lv_obj_set_style_bg_opa(l, LV_OPA_60, 0);
+    lv_obj_set_style_border_width(l, 1, 0);
+    lv_obj_set_style_border_color(l, lv_color_hex(0x2d6a62), 0);
+    lv_obj_set_style_border_opa(l, LV_OPA_70, 0);
+    lv_obj_set_style_radius(l, UISY(4), 0);
+    lv_obj_set_style_pad_hor(l, UISX(4), 0);
+    lv_obj_set_style_pad_ver(l, UISY(1), 0);
+    lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
+    if (clickable) {
+        lv_obj_add_flag(l, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_ext_click_area(l, 10);
+        lv_obj_add_event_cb(l, cb, LV_EVENT_CLICKED, (void *)(intptr_t)idx);
+    }
+    return l;
+}
+
+static void apt_resolve_tags_job(void)
+{
+    char todo[MAX_MAP_AIRPORTS][5];
+    int ntodo = 0;
+    if (lvgl_port_lock(-1)) {
+        ntodo = s_apt_tag_qn;
+        if (ntodo > MAX_MAP_AIRPORTS) {
+            ntodo = MAX_MAP_AIRPORTS;
+        }
+        for (int i = 0; i < ntodo; i++) {
+            strlcpy(todo[i], s_apt_tag_q[i], sizeof(todo[i]));
+        }
+        s_apt_tag_qn = 0;
+        lvgl_port_unlock();
+    } else {
+        s_apt_tag_busy = false;
+        return;
+    }
+
+    /* Resolve all visible map airports in a single batch HTTP request first */
+    airports_fetch_batch(todo, ntodo);
+
+    bool any = false;
+    for (int i = 0; i < ntodo; i++) {
+        airport_t ap;
+        if (!airports_lookup(todo[i], &ap) || ap.iata[0] == '\0') {
+            airports_fetch_online(todo[i], &ap);
+        }
+        if (airports_lookup(todo[i], &ap) && (ap.iata[0] || ap.name[0])) {
+            any = true;
+            if (lvgl_port_lock(-1)) {
+                if (ap.iata[0]) {
+                    for (int j = 0; j < s_radar_apt_count; j++) {
+                        if (strcmp(s_radar_apt_list[j].icao, todo[i]) == 0) {
+                            strlcpy(s_radar_apt_list[j].iata, ap.iata,
+                                    sizeof(s_radar_apt_list[j].iata));
+                        }
+                    }
+                    for (int j = 0; j < s_amb_apt_count; j++) {
+                        if (strcmp(s_amb_apt_list[j].icao, todo[i]) == 0) {
+                            strlcpy(s_amb_apt_list[j].iata, ap.iata,
+                                    sizeof(s_amb_apt_list[j].iata));
+                        }
+                    }
+                }
+                if (strcmp(s_det_icao, todo[i]) == 0) {
+                    s_det_icao[0] = '\0';
+                }
+                lvgl_port_unlock();
+            }
+        }
+    }
+
+    if (lvgl_port_lock(-1)) {
+        s_apt_tag_busy = false;
+        if (any) {
+            if (s_amb != NULL) {
+                render_ambient();
+            }
+            if (s_view_mode == VIEW_RADAR) {
+                render_radar_panel();
+            }
+        }
+        lvgl_port_unlock();
+    } else {
+        s_apt_tag_busy = false;
+    }
+}
+
+/* Refresh the list of runway-backed airports visible in a tile view (runs only
+ * when the map projection changes, so normal 8 s ticks do zero flash reads). */
+static void map_apts_refresh(const tile_view_t *view, float scale, int px, int py,
+                             map_apt_t *list, int *count)
+{
+    double s = scale > 1.0f ? (double)scale : 1.0;
+    double min_px = view->px0 + px - px / s;
+    double max_px = view->px0 + px + (view->w - px) / s;
+    double min_py = view->py0 + py - py / s;
+    double max_py = view->py0 + py + (view->h - py) / s;
+    double world = 256.0 * (double)(1 << view->z);
+    double lon_w = min_px / world * 360.0 - 180.0;
+    double lon_e = max_px / world * 360.0 - 180.0;
+    double lat_n = atan(sinh(M_PI * (1.0 - 2.0 * min_py / world))) * 180.0 / M_PI;
+    double lat_s = atan(sinh(M_PI * (1.0 - 2.0 * max_py / world))) * 180.0 / M_PI;
+    runway_apt_t rwa[MAX_MAP_AIRPORTS];
+    int n = runways_list_in_bbox(lat_s, lat_n, lon_w, lon_e, rwa, MAX_MAP_AIRPORTS);
+    int out_n = 0;
+    int missing = 0;
+    char miss_icao[MAX_MAP_AIRPORTS][5];
+    for (int i = 0; i < n; i++) {
+        airport_t ap;
+        memset(&ap, 0, sizeof(ap));
+        airports_lookup(rwa[i].icao, &ap);
+        strlcpy(list[out_n].icao, rwa[i].icao, sizeof(list[out_n].icao));
+        strlcpy(list[out_n].iata, ap.iata, sizeof(list[out_n].iata));
+        list[out_n].lat = rwa[i].lat;
+        list[out_n].lon = rwa[i].lon;
+        if (ap.iata[0] == '\0' && missing < MAX_MAP_AIRPORTS) {
+            strlcpy(miss_icao[missing++], rwa[i].icao, sizeof(miss_icao[0]));
+        }
+        out_n++;
+    }
+    *count = out_n;
+    if (missing > 0 && !s_apt_tag_busy) {
+        s_apt_tag_qn = missing;
+        for (int i = 0; i < missing; i++) {
+            strlcpy(s_apt_tag_q[i], miss_icao[i], sizeof(s_apt_tag_q[0]));
+        }
+        s_apt_tag_busy = true;
+        if (!tilemap_worker_submit(apt_resolve_tags_job)) {
+            s_apt_tag_busy = false;
+            s_apt_tag_qn = 0;
+        }
+    }
+}
+
+static apt_wx_entry_t *apt_wx_find(const char *icao)
+{
+    for (int i = 0; i < APT_WX_CACHE_N; i++) {
+        if (s_apt_wx[i].icao[0] && strcasecmp(s_apt_wx[i].icao, icao) == 0) {
+            return &s_apt_wx[i];
+        }
+    }
+    return NULL;
+}
+
+static void apt_info_job(void)
+{
+    char icao[5];
+    double lat, lon;
+    if (lvgl_port_lock(-1)) {
+        strlcpy(icao, s_apt_want_icao, sizeof(icao));
+        lat = s_apt_want_lat;
+        lon = s_apt_want_lon;
+        lvgl_port_unlock();
+    } else {
+        s_apt_wx_busy = false;
+        return;
+    }
+
+    /* Ensure full airport metadata (real name, city, country, IATA) is known
+     * even if airports.tsv is absent on flash. */
+    airport_t ap;
+    bool got_ap = airports_fetch_online(icao, &ap);
+    if (got_ap && (ap.lat != 0 || ap.lon != 0)) {
+        lat = ap.lat;
+        lon = ap.lon;
+    }
+
+    /* Open-Meteo gives temperature, human weather condition, wind, elevation
+     * in meters, and exact local timezone offset in a single request. */
+    weather_t w;
+    memset(&w, 0, sizeof(w));
+    weather_fetch(lat, lon, &w);
+    if (!w.has_offset) {
+        bool is_home = metar_home_icao()[0] && strcasecmp(icao, metar_home_icao()) == 0;
+        if (is_home && tz_home_known()) {
+            w.utc_offset_s = tz_home_offset();
+            w.has_offset = true;
+        } else {
+            w.has_offset = tz_offset_for(icao, lat, lon, &w.utc_offset_s);
+        }
+    }
+
+    if (lvgl_port_lock(-1)) {
+        if (got_ap && ap.iata[0]) {
+            for (int j = 0; j < s_radar_apt_count; j++) {
+                if (strcmp(s_radar_apt_list[j].icao, icao) == 0) {
+                    strlcpy(s_radar_apt_list[j].iata, ap.iata,
+                            sizeof(s_radar_apt_list[j].iata));
+                }
+            }
+            for (int j = 0; j < s_amb_apt_count; j++) {
+                if (strcmp(s_amb_apt_list[j].icao, icao) == 0) {
+                    strlcpy(s_amb_apt_list[j].iata, ap.iata,
+                            sizeof(s_amb_apt_list[j].iata));
+                }
+            }
+        }
+        if (got_ap && strcmp(s_det_icao, icao) == 0) {
+            s_det_icao[0] = '\0';   /* reload full metadata into card */
+        }
+        apt_wx_entry_t *slot = apt_wx_find(icao);
+        if (slot == NULL) {
+            slot = &s_apt_wx[0];
+            for (int i = 1; i < APT_WX_CACHE_N; i++) {
+                if (s_apt_wx[i].icao[0] == '\0' || s_apt_wx[i].fetched_ms < slot->fetched_ms) {
+                    slot = &s_apt_wx[i];
+                }
+            }
+        }
+        strlcpy(slot->icao, icao, sizeof(slot->icao));
+        slot->wx = w;
+        slot->fetched_ms = esp_timer_get_time() / 1000;
+        s_apt_wx_busy = false;
+        if (s_amb != NULL && s_amb_apt_icao[0]) {
+            render_ambient();
+        }
+        if (s_view_mode == VIEW_RADAR && s_radar_apt_icao[0]) {
+            render_radar_panel();
+        }
+        lvgl_port_unlock();
+    } else {
+        s_apt_wx_busy = false;
+    }
+}
+
+static void apt_wx_request(const char *icao, double lat, double lon)
+{
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    apt_wx_entry_t *e = apt_wx_find(icao);
+    if (e != NULL && (now_ms - e->fetched_ms) < APT_WX_TTL_MS) {
+        return;
+    }
+    if (s_apt_wx_busy) {
+        return;
+    }
+    strlcpy(s_apt_want_icao, icao, sizeof(s_apt_want_icao));
+    s_apt_want_lat = lat;
+    s_apt_want_lon = lon;
+    s_apt_wx_busy = true;
+    if (!tilemap_worker_submit(apt_info_job)) {
+        s_apt_wx_busy = false;
+    }
+}
+
+static void apt_card_create(apt_card_t *c, lv_obj_t *parent, int width, bool dark_overlay)
+{
+    memset(c, 0, sizeof(*c));
+    c->box = lv_obj_create(parent);
+    lv_obj_set_size(c->box, width, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(c->box, dark_overlay ? lv_color_hex(0x0b0f1a) : COL_PANEL, 0);
+    lv_obj_set_style_bg_opa(c->box, LV_OPA_80, 0);
+    lv_obj_set_style_border_width(c->box, 1, 0);
+    lv_obj_set_style_border_color(c->box, lv_color_hex(0x5eead4), 0);
+    lv_obj_set_style_radius(c->box, UISY(8), 0);
+    lv_obj_set_style_pad_hor(c->box, UISX(10), 0);
+    lv_obj_set_style_pad_ver(c->box, UISY(8), 0);
+    lv_obj_set_style_pad_row(c->box, UISY(3), 0);
+    lv_obj_set_flex_flow(c->box, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(c->box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_clear_flag(c->box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(c->box, LV_OBJ_FLAG_HIDDEN);
+
+    c->title = make_label(c->box, UIFONT(&font_pl_16, &font_pl_10),
+                          dark_overlay ? lv_color_hex(0xffffff) : COL_TEXT);
+    lv_obj_set_width(c->title, LV_PCT(100));
+    lv_label_set_long_mode(c->title, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(c->title, "");
+
+    c->sub = make_label(c->box, UIFONT(&font_pl_14, &font_pl_8),
+                        dark_overlay ? lv_color_hex(0xcbd5e1) : COL_DIM);
+    lv_obj_set_width(c->sub, LV_PCT(100));
+    lv_label_set_long_mode(c->sub, LV_LABEL_LONG_DOT);
+    lv_label_set_text(c->sub, "");
+
+    c->rwys = make_label(c->box, UIFONT(&font_pl_14, &font_pl_8), lv_color_hex(0x5eead4));
+    lv_obj_set_width(c->rwys, LV_PCT(100));
+    lv_label_set_long_mode(c->rwys, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(c->rwys, "");
+
+    c->metar = make_label(c->box, UIFONT(&font_pl_14, &font_pl_8),
+                          dark_overlay ? lv_color_hex(0xe2e8f0) : COL_TEXT);
+    lv_obj_set_width(c->metar, LV_PCT(100));
+    lv_label_set_long_mode(c->metar, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(c->metar, "");
+
+    c->inbound = make_label(c->box, UIFONT(&font_pl_14, &font_pl_8), lv_color_hex(0x39d98a));
+    lv_obj_set_width(c->inbound, LV_PCT(100));
+    lv_label_set_long_mode(c->inbound, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(c->inbound, "");
+
+    c->outbound = make_label(c->box, UIFONT(&font_pl_14, &font_pl_8), lv_color_hex(0x7dd3fc));
+    lv_obj_set_width(c->outbound, LV_PCT(100));
+    lv_label_set_long_mode(c->outbound, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(c->outbound, "");
+    lv_obj_add_flag(c->outbound, LV_OBJ_FLAG_HIDDEN);
+}
+
+static const char *apt_wx_desc(int code)
+{
+    if (code == 0) return "Clear weather";
+    if (code <= 2) return "Partly cloudy";
+    if (code == 3) return "Overcast";
+    if (code == 45 || code == 48) return "Foggy";
+    if (code >= 51 && code <= 57) return "Light drizzle";
+    if (code >= 61 && code <= 67) return "Rain";
+    if (code >= 71 && code <= 77) return "Snow";
+    if (code >= 80 && code <= 82) return "Rain showers";
+    if (code == 85 || code == 86) return "Snow showers";
+    if (code >= 95) return "Thunderstorm";
+    return "";
+}
+
+static bool apt_seed_from_routes(const char *icao, airport_t *out)
+{
+    for (int i = 0; i < s_all_count; i++) {
+        if (s_all[i].callsign[0] == '\0') {
+            continue;
+        }
+        const route_info_t *rt = routes_get_cached(s_all[i].callsign);
+        if (rt == NULL || !rt->valid) {
+            continue;
+        }
+        const airport_t *cand = NULL;
+        if (strcasecmp(rt->origin.icao, icao) == 0 &&
+            (rt->origin.name[0] || rt->origin.iata[0])) {
+            cand = &rt->origin;
+        } else if (strcasecmp(rt->destination.icao, icao) == 0 &&
+                   (rt->destination.name[0] || rt->destination.iata[0])) {
+            cand = &rt->destination;
+        }
+        if (cand != NULL) {
+            *out = *cand;
+            airports_cache_put(out);
+            airports_lookup(icao, out);   /* read back sanitized strings */
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool apt_endpoint_matches(const airport_t *ep, const char *icao, const char *iata)
+{
+    if (ep == NULL) {
+        return false;
+    }
+    if (ep->icao[0] && icao[0] && strcasecmp(ep->icao, icao) == 0) {
+        return true;
+    }
+    if (ep->iata[0] && iata[0] && strcasecmp(ep->iata, iata) == 0) {
+        return true;
+    }
+    return false;
+}
+
+static void format_route_apt(const airport_t *ep, char *dst, size_t n)
+{
+    airport_t loc;
+    const char *city = ep->city;
+    const char *cc = ep->country;
+    const char *code = ep->iata[0] ? ep->iata : ep->icao;
+    if ((!city[0] || !cc[0] || !ep->iata[0]) && ep->icao[0] && airports_lookup(ep->icao, &loc)) {
+        if (!city[0]) city = loc.city;
+        if (!cc[0]) cc = loc.country;
+        if (!ep->iata[0] && loc.iata[0]) code = loc.iata;
+    }
+    const char *cname = airports_country_name(cc);
+    if (city[0] && cname[0] && strcasecmp(city, cname) != 0) {
+        snprintf(dst, n, "%.28s, %.20s (%.4s)", city, cname, code[0] ? code : "?");
+    } else if (city[0]) {
+        snprintf(dst, n, "%.32s (%.4s)", city, code[0] ? code : "?");
+    } else if (cname[0]) {
+        snprintf(dst, n, "%.24s (%.4s)", cname, code[0] ? code : "?");
+    } else {
+        snprintf(dst, n, "%.4s", code[0] ? code : "?");
+    }
+}
+
+typedef struct {
+    char key[5];
+    char label[72];
+    int  cnt;
+} apt_trf_item_t;
+
+static void apt_trf_add(apt_trf_item_t *arr, int *n, int cap, const airport_t *ep)
+{
+    const char *k = ep->iata[0] ? ep->iata : ep->icao;
+    if (k[0] == '\0') {
+        return;
+    }
+    for (int i = 0; i < *n; i++) {
+        if (strcasecmp(arr[i].key, k) == 0) {
+            arr[i].cnt++;
+            return;
+        }
+    }
+    if (*n < cap) {
+        strlcpy(arr[*n].key, k, sizeof(arr[*n].key));
+        format_route_apt(ep, arr[*n].label, sizeof(arr[*n].label));
+        arr[*n].cnt = 1;
+        (*n)++;
+    }
+}
+
+static void apt_trf_format(const char *prefix, int total,
+                           const apt_trf_item_t *arr, int uniq,
+                           char *out, size_t n)
+{
+    size_t o = (size_t)snprintf(out, n, "%s (%d): ", prefix, total);
+    int show = uniq < 4 ? uniq : 4;
+    for (int i = 0; i < show; i++) {
+        if (i > 0 && o + 4 < n) {
+            o += (size_t)snprintf(out + o, n - o, " \xC2\xB7 ");
+        }
+        if (arr[i].cnt > 1) {
+            o += (size_t)snprintf(out + o, n - o, "%s x%d", arr[i].label, arr[i].cnt);
+        } else {
+            o += (size_t)snprintf(out + o, n - o, "%s", arr[i].label);
+        }
+        if (o >= n) {
+            o = n - 1;
+            break;
+        }
+    }
+    if (uniq > show && o + 14 < n) {
+        snprintf(out + o, n - o, " \xC2\xB7 +%d more", uniq - show);
+    }
+}
+
+static void apt_card_update(apt_card_t *c, const char *icao, double fallback_lat, double fallback_lon)
+{
+    if (c == NULL || c->box == NULL || icao == NULL || icao[0] == '\0') {
+        return;
+    }
+    /* Cache the flash/online record + runway summary for the active airport so
+     * 8 s ticks don't re-read airports.tsv on SPIFFS. Also re-check when name
+     * is still empty in case routes or online lookup just filled it. */
+    if (strcmp(s_det_icao, icao) != 0 || s_det_ap.name[0] == '\0') {
+        memset(&s_det_ap, 0, sizeof(s_det_ap));
+        if (!airports_lookup(icao, &s_det_ap) && !apt_seed_from_routes(icao, &s_det_ap)) {
+            strlcpy(s_det_ap.icao, icao, sizeof(s_det_ap.icao));
+            s_det_ap.lat = fallback_lat;
+            s_det_ap.lon = fallback_lon;
+        } else if (s_det_ap.lat == 0 && s_det_ap.lon == 0) {
+            s_det_ap.lat = fallback_lat;
+            s_det_ap.lon = fallback_lon;
+        }
+        if (strcmp(s_det_icao, icao) != 0) {
+            runways_format_summary(icao, s_det_rwy, sizeof(s_det_rwy));
+            strlcpy(s_det_icao, icao, sizeof(s_det_icao));
+        }
+    }
+
+    apt_wx_request(icao, s_det_ap.lat, s_det_ap.lon);
+    apt_wx_entry_t *wx = apt_wx_find(icao);
+    bool is_home = metar_home_icao()[0] && strcasecmp(icao, metar_home_icao()) == 0;
+    bool loading = wx == NULL && s_apt_wx_busy;
+
+    /* Local time at the airport */
+    char tstr[16] = "";
+    int tz_s = 0;
+    bool tz_ok = false;
+    if (wx != NULL && wx->wx.has_offset) {
+        tz_s = wx->wx.utc_offset_s;
+        tz_ok = true;
+    } else if (is_home && tz_home_known()) {
+        tz_s = tz_home_offset();
+        tz_ok = true;
+    }
+    if (tz_ok) {
+        time_t now = time(NULL);
+        if (now > 1600000000) {
+            time_t loc = now + tz_s;
+            struct tm tm;
+            gmtime_r(&loc, &tm);
+            clock_fmt(tstr, sizeof(tstr), tm.tm_hour, tm.tm_min);
+        }
+    }
+
+    /* Row 1: Real airport name (IATA) · City, Country */
+    const char *common = s_det_ap.iata[0] ? s_det_ap.iata : s_det_ap.icao;
+    const char *cname = airports_country_name(s_det_ap.country);
+    char loc[80] = "";
+    if (s_det_ap.city[0] && cname[0] && strcasecmp(s_det_ap.city, cname) != 0 &&
+        strcasecmp(s_det_ap.city, s_det_ap.name) != 0) {
+        snprintf(loc, sizeof(loc), "%.32s, %.24s", s_det_ap.city, cname);
+    } else if (cname[0]) {
+        snprintf(loc, sizeof(loc), "%.24s", cname);
+    } else if (s_det_ap.city[0] && strcasecmp(s_det_ap.city, s_det_ap.name) != 0) {
+        snprintf(loc, sizeof(loc), "%.32s", s_det_ap.city);
+    }
+    char hdr[160];
+    if (s_det_ap.name[0] && loc[0]) {
+        snprintf(hdr, sizeof(hdr), "%.56s (%.4s) \xC2\xB7 %s", s_det_ap.name, common, loc);
+    } else if (s_det_ap.name[0]) {
+        snprintf(hdr, sizeof(hdr), "%.56s (%.4s)", s_det_ap.name, common);
+    } else if (s_det_ap.iata[0] && loc[0]) {
+        snprintf(hdr, sizeof(hdr), "%.4s \xC2\xB7 %s", s_det_ap.iata, loc);
+    } else if (s_det_ap.iata[0]) {
+        snprintf(hdr, sizeof(hdr), "%.4s (%.4s)", s_det_ap.iata, s_det_ap.icao);
+    } else if (loading) {
+        snprintf(hdr, sizeof(hdr), "%.4s (loading...)", s_det_ap.icao);
+    } else {
+        snprintf(hdr, sizeof(hdr), "%.4s", s_det_ap.icao);
+    }
+    label_set_if_changed(c->title, hdr);
+
+    /* Row 2: Distance · Elevation · Local time */
+    char sub[96] = "";
+    size_t so = 0;
+    if (s_home_ok) {
+        double km = geo_haversine_km(s_home_lat, s_home_lon, s_det_ap.lat, s_det_ap.lon);
+        so += (size_t)snprintf(sub + so, sizeof(sub) - so, "%.0f km", km);
+    }
+    if (wx != NULL && wx->wx.has_elev) {
+        so += (size_t)snprintf(sub + so, sizeof(sub) - so, "%sElevation %d m",
+                               so > 0 ? " \xC2\xB7 " : "", wx->wx.elev_m);
+    }
+    if (tstr[0]) {
+        so += (size_t)snprintf(sub + so, sizeof(sub) - so, "%s%s",
+                               so > 0 ? " \xC2\xB7 " : "", tstr);
+    }
+    if (sub[0]) {
+        label_set_if_changed(c->sub, sub);
+        lv_obj_clear_flag(c->sub, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(c->sub, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    /* Row 3: Human-readable runways (number + length) */
+    if (s_det_rwy[0]) {
+        label_set_if_changed(c->rwys, s_det_rwy);
+        lv_obj_clear_flag(c->rwys, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(c->rwys, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    /* Row 4: Clean human weather (temperature, condition, wind) */
+    char mbuf[128];
+    if (wx != NULL && wx->wx.valid) {
+        const char *icon = weather_icon_str(wx->wx.code);
+        const char *desc = apt_wx_desc(wx->wx.code);
+        size_t mo = (size_t)snprintf(mbuf, sizeof(mbuf), "Weather: %s %.0f\xC2\xB0""C",
+                                     icon, (double)wx->wx.temp_c);
+        if (desc[0] && mo + 24 < sizeof(mbuf)) {
+            mo += (size_t)snprintf(mbuf + mo, sizeof(mbuf) - mo, " \xC2\xB7 %s", desc);
+        }
+        if (wx->wx.wind_kmh >= 1.0f && mo + 28 < sizeof(mbuf)) {
+            if (wx->wx.wind_dir_deg >= 0) {
+                snprintf(mbuf + mo, sizeof(mbuf) - mo, " \xC2\xB7 Wind %.0f km/h %s",
+                         (double)wx->wx.wind_kmh, lang_compass(wx->wx.wind_dir_deg));
+            } else {
+                snprintf(mbuf + mo, sizeof(mbuf) - mo, " \xC2\xB7 Wind %.0f km/h",
+                         (double)wx->wx.wind_kmh);
+            }
+        }
+    } else if (loading) {
+        strlcpy(mbuf, "Weather: loading...", sizeof(mbuf));
+    } else {
+        strlcpy(mbuf, "Weather: unavailable", sizeof(mbuf));
+    }
+    label_set_if_changed(c->metar, mbuf);
+
+    /* Rows 5 & 6: Live inbound (from) and outbound (to) lists */
+    apt_trf_item_t in_list[12], out_list[12];
+    int in_uniq = 0, out_uniq = 0;
+    int in_total = 0, out_total = 0;
+    for (int i = 0; i < s_all_count; i++) {
+        if (s_all[i].callsign[0] == '\0') {
+            continue;
+        }
+        const route_info_t *rt = NULL;
+        for (int j = 0; j < s_shown_count; j++) {
+            if (s_shown[j].route.callsign[0] && s_shown[j].route.valid &&
+                strcmp(s_shown[j].ac.callsign, s_all[i].callsign) == 0) {
+                rt = &s_shown[j].route;
+                break;
+            }
+        }
+        if (rt == NULL) {
+            rt = routes_get_cached(s_all[i].callsign);
+        }
+        if (rt == NULL || !rt->valid) {
+            continue;
+        }
+        if (apt_endpoint_matches(&rt->destination, icao, s_det_ap.iata)) {
+            in_total++;
+            apt_trf_add(in_list, &in_uniq, 12, &rt->origin);
+        }
+        if (apt_endpoint_matches(&rt->origin, icao, s_det_ap.iata)) {
+            out_total++;
+            apt_trf_add(out_list, &out_uniq, 12, &rt->destination);
+        }
+    }
+    if (in_total == 0 && out_total == 0) {
+        text_color_if_changed(c->inbound, COL_DIM);
+        label_set_if_changed(c->inbound, "Live traffic: no tracked routes");
+        lv_obj_clear_flag(c->inbound, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(c->outbound, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        char tbuf[320];
+        if (in_total > 0) {
+            apt_trf_format("Inbound", in_total, in_list, in_uniq, tbuf, sizeof(tbuf));
+            text_color_if_changed(c->inbound, lv_color_hex(0x39d98a));
+            label_set_if_changed(c->inbound, tbuf);
+            lv_obj_clear_flag(c->inbound, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(c->inbound, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (out_total > 0) {
+            apt_trf_format("Outbound", out_total, out_list, out_uniq, tbuf, sizeof(tbuf));
+            label_set_if_changed(c->outbound, tbuf);
+            lv_obj_clear_flag(c->outbound, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(c->outbound, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
+static void radar_apt_card_cb(lv_event_t *e)
+{
+    (void)e;
+    s_radar_apt_icao[0] = '\0';
+    render_radar_panel();
+}
+
 static void build_radar_panel(lv_obj_t *scr)
 {
     s_radar_panel = make_panel(scr);
@@ -2240,6 +2945,10 @@ static void build_radar_panel(lv_obj_t *scr)
     lv_obj_clear_flag(home, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     s_radar_home = home;
 
+    for (int i = 0; i < MAX_MAP_AIRPORTS; i++) {
+        s_radar_apts[i] = make_apt_tag(s_radar_panel, true, radar_apt_cb, i);
+    }
+
     if (s_radar_trail_pts == NULL) {
         s_radar_trail_pts = heap_caps_calloc(MAX_AIRCRAFT, sizeof(*s_radar_trail_pts),
                                              MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -2257,6 +2966,10 @@ static void build_radar_panel(lv_obj_t *scr)
 
     flight_card_create(&s_radar_card, s_radar_panel, RADAR_W - UISX(80), false);
     lv_obj_align(s_radar_card.box, LV_ALIGN_BOTTOM_LEFT, UISX(10), -UISY(18));
+    apt_card_create(&s_radar_apt_card, s_radar_panel, RADAR_W - UISX(80), false);
+    lv_obj_align(s_radar_apt_card.box, LV_ALIGN_BOTTOM_LEFT, UISX(10), -UISY(18));
+    lv_obj_add_flag(s_radar_apt_card.box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_radar_apt_card.box, radar_apt_card_cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *rattr = make_label(s_radar_panel, UIFONT(&font_pl_14, &font_pl_8), COL_DIM);
     lv_label_set_text(rattr, map_attribution());
@@ -2804,6 +3517,47 @@ static void render_radar_panel(void)
         lv_label_set_text_fmt(s_radar_range, L()->ring_fmt, (int)(radius_nm * 1.852 / 3));
     }
 
+    /* Clickable 3-letter airport tags over runway-backed airports on map mode */
+    if (map_mode) {
+        if (strcmp(s_radar_apt_key, s_radar_key) != 0) {
+            map_apts_refresh(&s_radar_view, s_radar_scale, s_radar_spx, s_radar_spy,
+                             s_radar_apt_list, &s_radar_apt_count);
+            strlcpy(s_radar_apt_key, s_radar_key, sizeof(s_radar_apt_key));
+        }
+        for (int i = 0; i < MAX_MAP_AIRPORTS; i++) {
+            if (s_radar_apts[i] == NULL) {
+                continue;
+            }
+            if (i >= s_radar_apt_count) {
+                lv_obj_add_flag(s_radar_apts[i], LV_OBJ_FLAG_HIDDEN);
+                continue;
+            }
+            int ax, ay;
+            radar_project(s_radar_apt_list[i].lat, s_radar_apt_list[i].lon, &ax, &ay);
+            if (ax < 8 || ax > RADAR_W - 34 || ay < 8 || ay > RADAR_H - 30) {
+                lv_obj_add_flag(s_radar_apts[i], LV_OBJ_FLAG_HIDDEN);
+                continue;
+            }
+            const char *tag = s_radar_apt_list[i].iata[0] ? s_radar_apt_list[i].iata
+                                                          : s_radar_apt_list[i].icao;
+            bool asel = s_radar_apt_icao[0] &&
+                        strcmp(s_radar_apt_icao, s_radar_apt_list[i].icao) == 0;
+            label_set_if_changed(s_radar_apts[i], tag);
+            text_color_if_changed(s_radar_apts[i],
+                                  asel ? COL_SEL_PLANE : lv_color_hex(0x5eead4));
+            lv_obj_set_style_border_color(s_radar_apts[i],
+                                          asel ? COL_SEL_PLANE : lv_color_hex(0x2d6a62), 0);
+            obj_set_pos_if_changed(s_radar_apts[i], ax - UISX(14), ay + UISY(12));
+            lv_obj_clear_flag(s_radar_apts[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        for (int i = 0; i < MAX_MAP_AIRPORTS; i++) {
+            if (s_radar_apts[i] != NULL) {
+                lv_obj_add_flag(s_radar_apts[i], LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+    }
+
     const aircraft_t *selac = (s_selected >= 0 && s_selected < s_shown_count)
                                   ? &s_shown[s_selected].ac : NULL;
     const amb_target_t *ext_ac = NULL;
@@ -2938,50 +3692,69 @@ static void render_radar_panel(void)
         }
         lv_obj_clear_flag(s_radar_dots[i], LV_OBJ_FLAG_HIDDEN);
     }
-    if (planes_on && ext_ac != NULL && !s_radar_bub_off && s_radar_card.box != NULL) {
-        const route_info_t *ert = routes_get_cached(ext_ac->callsign);
-        if (ert != NULL && !ert->valid) {
-            ert = NULL;
-        }
-        const char *airline = (ert != NULL && ert->airline_name[0]) ? ert->airline_name : "";
-        const char *lcode = NULL;
-        char prefix[4] = {0};
-        if (ert != NULL && ert->airline_icao[0]) {
-            lcode = ert->airline_icao;
-        } else if (isalpha((unsigned char)ext_ac->callsign[0]) &&
-                   isalpha((unsigned char)ext_ac->callsign[1]) &&
-                   isalpha((unsigned char)ext_ac->callsign[2])) {
-            memcpy(prefix, ext_ac->callsign, 3);
-            lcode = prefix;
-        }
-        if (!airline[0] && lcode != NULL) {
-            const char *an = airlines_get_cached(lcode);
-            if (an != NULL) {
-                airline = an;
+    if (map_mode && s_radar_apt_icao[0] && s_radar_apt_card.box != NULL) {
+        double alat = s_home_lat, alon = s_home_lon;
+        for (int i = 0; i < s_radar_apt_count; i++) {
+            if (strcmp(s_radar_apt_list[i].icao, s_radar_apt_icao) == 0) {
+                alat = s_radar_apt_list[i].lat;
+                alon = s_radar_apt_list[i].lon;
+                break;
             }
         }
-        flight_card_update(&s_radar_card,
-                           ext_ac->callsign[0] ? ext_ac->callsign : ext_ac->hex,
-                           airline, ext_ac->type_icao, lcode, ert,
-                           ext_ac->lat, ext_ac->lon, true,
-                           ext_ac->alt_ft, ext_ac->ground,
-                           ext_ac->gs_kts, ext_ac->dist_nm);
-        lv_obj_clear_flag(s_radar_card.box, LV_OBJ_FLAG_HIDDEN);
-    } else if (planes_on && selac != NULL && !s_radar_bub_off && s_radar_card.box != NULL) {
-        const route_info_t *srt = s_shown[s_selected].route.callsign[0] &&
-                                  s_shown[s_selected].route.valid
-                                      ? &s_shown[s_selected].route : NULL;
-        const char *lcode = airline_code(selac, &s_shown[s_selected].route);
-        const char *tstr = selac->type_desc[0] ? selac->type_desc : selac->type_icao;
-        flight_card_update(&s_radar_card,
-                           selac->callsign[0] ? selac->callsign : selac->hex,
-                           s_shown[s_selected].airline, tstr, lcode, srt,
-                           selac->lat, selac->lon, selac->has_pos,
-                           selac->alt_baro_ft, selac->on_ground,
-                           selac->gs_kts, selac->dist_nm);
-        lv_obj_clear_flag(s_radar_card.box, LV_OBJ_FLAG_HIDDEN);
-    } else if (s_radar_card.box != NULL) {
-        lv_obj_add_flag(s_radar_card.box, LV_OBJ_FLAG_HIDDEN);
+        apt_card_update(&s_radar_apt_card, s_radar_apt_icao, alat, alon);
+        lv_obj_clear_flag(s_radar_apt_card.box, LV_OBJ_FLAG_HIDDEN);
+        if (s_radar_card.box != NULL) {
+            lv_obj_add_flag(s_radar_card.box, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        if (s_radar_apt_card.box != NULL) {
+            lv_obj_add_flag(s_radar_apt_card.box, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (planes_on && ext_ac != NULL && !s_radar_bub_off && s_radar_card.box != NULL) {
+            const route_info_t *ert = routes_get_cached(ext_ac->callsign);
+            if (ert != NULL && !ert->valid) {
+                ert = NULL;
+            }
+            const char *airline = (ert != NULL && ert->airline_name[0]) ? ert->airline_name : "";
+            const char *lcode = NULL;
+            char prefix[4] = {0};
+            if (ert != NULL && ert->airline_icao[0]) {
+                lcode = ert->airline_icao;
+            } else if (isalpha((unsigned char)ext_ac->callsign[0]) &&
+                       isalpha((unsigned char)ext_ac->callsign[1]) &&
+                       isalpha((unsigned char)ext_ac->callsign[2])) {
+                memcpy(prefix, ext_ac->callsign, 3);
+                lcode = prefix;
+            }
+            if (!airline[0] && lcode != NULL) {
+                const char *an = airlines_get_cached(lcode);
+                if (an != NULL) {
+                    airline = an;
+                }
+            }
+            flight_card_update(&s_radar_card,
+                               ext_ac->callsign[0] ? ext_ac->callsign : ext_ac->hex,
+                               airline, ext_ac->type_icao, lcode, ert,
+                               ext_ac->lat, ext_ac->lon, true,
+                               ext_ac->alt_ft, ext_ac->ground,
+                               ext_ac->gs_kts, ext_ac->dist_nm);
+            lv_obj_clear_flag(s_radar_card.box, LV_OBJ_FLAG_HIDDEN);
+        } else if (planes_on && selac != NULL && !s_radar_bub_off && s_radar_card.box != NULL) {
+            const route_info_t *srt = s_shown[s_selected].route.callsign[0] &&
+                                      s_shown[s_selected].route.valid
+                                          ? &s_shown[s_selected].route : NULL;
+            const char *lcode = airline_code(selac, &s_shown[s_selected].route);
+            const char *tstr = selac->type_desc[0] ? selac->type_desc : selac->type_icao;
+            flight_card_update(&s_radar_card,
+                               selac->callsign[0] ? selac->callsign : selac->hex,
+                               s_shown[s_selected].airline, tstr, lcode, srt,
+                               selac->lat, selac->lon, selac->has_pos,
+                               selac->alt_baro_ft, selac->on_ground,
+                               selac->gs_kts, selac->dist_nm);
+            lv_obj_clear_flag(s_radar_card.box, LV_OBJ_FLAG_HIDDEN);
+        } else if (s_radar_card.box != NULL) {
+            lv_obj_add_flag(s_radar_card.box, LV_OBJ_FLAG_HIDDEN);
+        }
     }
     render_radar_extras(map_mode, radius_nm);
     render_airspaces(map_mode);
@@ -3111,6 +3884,7 @@ static void amb_tiles_job(void)
         if (ok) {
             s_amb_view = view;
             s_amb_view_ok = true;
+            s_amb_apt_built = false;
             s_amb_missing = view.missing;
             s_amb_scale = scale;
             s_amb_px = hx;
@@ -3257,6 +4031,47 @@ static void render_ambient(void)
             lv_obj_clear_flag(s_amb_home, LV_OBJ_FLAG_HIDDEN);
         }
     }
+    /* Clickable 3-letter airport tags over runway-backed airports */
+    if (s_amb_view_ok && s_home_ok) {
+        if (!s_amb_apt_built) {
+            map_apts_refresh(&s_amb_view, s_amb_scale, s_amb_px, s_amb_py,
+                             s_amb_apt_list, &s_amb_apt_count);
+            s_amb_apt_built = true;
+        }
+        for (int i = 0; i < MAX_MAP_AIRPORTS; i++) {
+            if (s_amb_apts[i] == NULL) {
+                continue;
+            }
+            if (i >= s_amb_apt_count) {
+                lv_obj_add_flag(s_amb_apts[i], LV_OBJ_FLAG_HIDDEN);
+                continue;
+            }
+            lv_coord_t ax, ay;
+            amb_proj(s_amb_apt_list[i].lat, s_amb_apt_list[i].lon, &ax, &ay);
+            if (ax < 8 || ax > SCR_W - 36 || ay < 8 || ay > SCR_H - 30) {
+                lv_obj_add_flag(s_amb_apts[i], LV_OBJ_FLAG_HIDDEN);
+                continue;
+            }
+            const char *tag = s_amb_apt_list[i].iata[0] ? s_amb_apt_list[i].iata
+                                                        : s_amb_apt_list[i].icao;
+            bool asel = s_amb_apt_icao[0] &&
+                        strcmp(s_amb_apt_icao, s_amb_apt_list[i].icao) == 0;
+            label_set_if_changed(s_amb_apts[i], tag);
+            text_color_if_changed(s_amb_apts[i],
+                                  asel ? COL_SEL_PLANE : lv_color_hex(0x5eead4));
+            lv_obj_set_style_border_color(s_amb_apts[i],
+                                          asel ? COL_SEL_PLANE : lv_color_hex(0x2d6a62), 0);
+            obj_set_pos_if_changed(s_amb_apts[i], ax - UISX(14), ay + UISY(12));
+            lv_obj_clear_flag(s_amb_apts[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        for (int i = 0; i < MAX_MAP_AIRPORTS; i++) {
+            if (s_amb_apts[i] != NULL) {
+                lv_obj_add_flag(s_amb_apts[i], LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+    }
+
     /* Local view without a tile projection (alloc or fetch failed, retried
      * above): the world-map fallback math would collapse every aircraft in
      * a 30 nm radius into one false blob (issue #12), so draw none. The
@@ -3345,62 +4160,82 @@ static void render_ambient(void)
         lv_obj_clear_flag(s_amb_planes[i], LV_OBJ_FLAG_HIDDEN);
     }
 
-    /* static bottom-left info card for the tapped aircraft */
-    if (s_amb_card.box != NULL) {
-        int sel = -1;
-        for (int i = 0; proj_usable && s_amb_sel_cs[0] && i < s_all_count; i++) {
-            if (strcmp(s_all[i].callsign, s_amb_sel_cs) == 0) {
-                sel = i;
+    /* static bottom-left info card: airport card OR tapped aircraft card */
+    if (s_amb_view_ok && s_amb_apt_icao[0] && s_amb_apt_card.box != NULL) {
+        double alat = s_home_lat, alon = s_home_lon;
+        for (int i = 0; i < s_amb_apt_count; i++) {
+            if (strcmp(s_amb_apt_list[i].icao, s_amb_apt_icao) == 0) {
+                alat = s_amb_apt_list[i].lat;
+                alon = s_amb_apt_list[i].lon;
                 break;
             }
         }
-        if (sel >= 0) {
-            const amb_target_t *at = &s_all[sel];
-            const shown_flight_t *sf = NULL;
-            for (int j = 0; j < s_shown_count; j++) {
-                if ((at->hex[0] && strcmp(s_shown[j].ac.hex, at->hex) == 0) ||
-                    (at->callsign[0] && strcmp(s_shown[j].ac.callsign, at->callsign) == 0)) {
-                    sf = &s_shown[j];
+        apt_card_update(&s_amb_apt_card, s_amb_apt_icao, alat, alon);
+        lv_obj_clear_flag(s_amb_apt_card.box, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_amb_apt_card.box);
+        if (s_amb_card.box != NULL) {
+            lv_obj_add_flag(s_amb_card.box, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        if (s_amb_apt_card.box != NULL) {
+            lv_obj_add_flag(s_amb_apt_card.box, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_amb_card.box != NULL) {
+            int sel = -1;
+            for (int i = 0; proj_usable && s_amb_sel_cs[0] && i < s_all_count; i++) {
+                if (strcmp(s_all[i].callsign, s_amb_sel_cs) == 0) {
+                    sel = i;
                     break;
                 }
             }
-            const route_info_t *rt = (sf != NULL && sf->route.callsign[0] && sf->route.valid)
-                                         ? &sf->route : routes_get_cached(at->callsign);
-            if (rt != NULL && !rt->valid) {
-                rt = NULL;
-            }
-            const char *airline = (sf != NULL && sf->airline[0]) ? sf->airline
-                                  : (rt != NULL ? rt->airline_name : "");
-            const char *tstr = sf != NULL
-                                   ? (sf->ac.type_desc[0] ? sf->ac.type_desc : sf->ac.type_icao)
-                                   : at->type_icao;
-            const char *lcode = NULL;
-            char prefix[4] = {0};
-            if (sf != NULL) {
-                lcode = airline_code(&sf->ac, &sf->route);
-            } else if (rt != NULL && rt->airline_icao[0]) {
-                lcode = rt->airline_icao;
-            } else if (isalpha((unsigned char)at->callsign[0]) &&
-                       isalpha((unsigned char)at->callsign[1]) &&
-                       isalpha((unsigned char)at->callsign[2])) {
-                memcpy(prefix, at->callsign, 3);
-                lcode = prefix;
-            }
-            if (!airline[0] && lcode != NULL) {
-                const char *an = airlines_get_cached(lcode);
-                if (an != NULL) {
-                    airline = an;
+            if (sel >= 0) {
+                const amb_target_t *at = &s_all[sel];
+                const shown_flight_t *sf = NULL;
+                for (int j = 0; j < s_shown_count; j++) {
+                    if ((at->hex[0] && strcmp(s_shown[j].ac.hex, at->hex) == 0) ||
+                        (at->callsign[0] && strcmp(s_shown[j].ac.callsign, at->callsign) == 0)) {
+                        sf = &s_shown[j];
+                        break;
+                    }
                 }
+                const route_info_t *rt = (sf != NULL && sf->route.callsign[0] && sf->route.valid)
+                                             ? &sf->route : routes_get_cached(at->callsign);
+                if (rt != NULL && !rt->valid) {
+                    rt = NULL;
+                }
+                const char *airline = (sf != NULL && sf->airline[0]) ? sf->airline
+                                      : (rt != NULL ? rt->airline_name : "");
+                const char *tstr = sf != NULL
+                                       ? (sf->ac.type_desc[0] ? sf->ac.type_desc : sf->ac.type_icao)
+                                       : at->type_icao;
+                const char *lcode = NULL;
+                char prefix[4] = {0};
+                if (sf != NULL) {
+                    lcode = airline_code(&sf->ac, &sf->route);
+                } else if (rt != NULL && rt->airline_icao[0]) {
+                    lcode = rt->airline_icao;
+                } else if (isalpha((unsigned char)at->callsign[0]) &&
+                           isalpha((unsigned char)at->callsign[1]) &&
+                           isalpha((unsigned char)at->callsign[2])) {
+                    memcpy(prefix, at->callsign, 3);
+                    lcode = prefix;
+                }
+                if (!airline[0] && lcode != NULL) {
+                    const char *an = airlines_get_cached(lcode);
+                    if (an != NULL) {
+                        airline = an;
+                    }
+                }
+                flight_card_update(&s_amb_card,
+                                   at->callsign[0] ? at->callsign : at->hex,
+                                   airline, tstr, lcode, rt,
+                                   at->lat, at->lon, true,
+                                   at->alt_ft, at->ground, at->gs_kts, at->dist_nm);
+                lv_obj_clear_flag(s_amb_card.box, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_move_foreground(s_amb_card.box);
+            } else {
+                lv_obj_add_flag(s_amb_card.box, LV_OBJ_FLAG_HIDDEN);
             }
-            flight_card_update(&s_amb_card,
-                               at->callsign[0] ? at->callsign : at->hex,
-                               airline, tstr, lcode, rt,
-                               at->lat, at->lon, true,
-                               at->alt_ft, at->ground, at->gs_kts, at->dist_nm);
-            lv_obj_clear_flag(s_amb_card.box, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_move_foreground(s_amb_card.box);
-        } else {
-            lv_obj_add_flag(s_amb_card.box, LV_OBJ_FLAG_HIDDEN);
         }
     }
 
@@ -3503,6 +4338,8 @@ static void amb_close(void)
         s_amb_wx = NULL;
         s_amb_note = NULL;
         memset(&s_amb_card, 0, sizeof(s_amb_card));
+        memset(&s_amb_apt_card, 0, sizeof(s_amb_apt_card));
+        memset(s_amb_apts, 0, sizeof(s_amb_apts));
         memset(s_amb_trails, 0, sizeof(s_amb_trails));
         memset(s_amb_trail_n, 0, sizeof(s_amb_trail_n));
         /* The canvas is boot-allocated and permanent: freeing it under
@@ -3510,6 +4347,7 @@ static void amb_close(void)
          * in a fragmented PSRAM (the 7B's forever-dark screensaver). */
         s_amb_scale = 1.0f;
         s_amb_sel_cs[0] = '\0';
+        s_amb_apt_icao[0] = '\0';
         /* ui_update skipped list/right renders while the overlay covered
          * them; bring the underlying panels back up to date now */
         render_list_rows();
@@ -3527,8 +4365,8 @@ static void amb_click_cb(lv_event_t *e)
         s_bl_forced = false;
         return;     /* first tap only wakes the screen */
     }
-    /* tap on (near) a plane selects it and shows its bubble;
-     * tap on empty map closes the screensaver */
+    /* tap on (near) a plane or airport opens its bottom card;
+     * tap on empty map dismisses any open card, then closes screensaver */
     lv_indev_t *indev = lv_indev_get_act();
     lv_point_t pt;
     if (indev != NULL) {
@@ -3553,12 +4391,48 @@ static void amb_click_cb(lv_event_t *e)
             }
         }
         if (best >= 0) {
+            s_amb_apt_icao[0] = '\0';
             strlcpy(s_amb_sel_cs, s_all[best].callsign, sizeof(s_amb_sel_cs));
             render_ambient();
             return;
         }
-        if (s_amb_sel_cs[0]) {      /* deselect first, close on next tap */
+        if (s_amb_view_ok && s_home_ok) {
+            int best_a = -1, best_ad2 = INT32_MAX;
+            const lv_coord_t pad = 12;
+            for (int i = 0; i < s_amb_apt_count; i++) {
+                if (s_amb_apts[i] == NULL ||
+                    lv_obj_has_flag(s_amb_apts[i], LV_OBJ_FLAG_HIDDEN)) {
+                    continue;
+                }
+                lv_area_t a;
+                lv_obj_get_coords(s_amb_apts[i], &a);
+                if (pt.x < a.x1 - pad || pt.x > a.x2 + pad ||
+                    pt.y < a.y1 - pad || pt.y > a.y2 + pad) {
+                    continue;
+                }
+                int cx = (a.x1 + a.x2) / 2, cy = (a.y1 + a.y2) / 2;
+                int dx = pt.x - cx, dy = pt.y - cy;
+                int d2 = dx * dx + dy * dy;
+                if (d2 < best_ad2) {
+                    best_ad2 = d2;
+                    best_a = i;
+                }
+            }
+            if (best_a >= 0) {
+                if (strcmp(s_amb_apt_icao, s_amb_apt_list[best_a].icao) == 0) {
+                    s_amb_apt_icao[0] = '\0';
+                } else {
+                    strlcpy(s_amb_apt_icao, s_amb_apt_list[best_a].icao,
+                            sizeof(s_amb_apt_icao));
+                    s_amb_sel_cs[0] = '\0';
+                }
+                render_ambient();
+                return;
+            }
+        }
+        if (s_amb_sel_cs[0] || s_amb_apt_icao[0]) { /* deselect first, close on next tap */
             s_amb_sel_cs[0] = '\0';
+            s_amb_apt_icao[0] = '\0';
             render_ambient();
             return;
         }
@@ -3637,6 +4511,10 @@ static void amb_show(void)
     lv_obj_clear_flag(s_amb_home, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s_amb_home, LV_OBJ_FLAG_HIDDEN);
 
+    for (int i = 0; i < MAX_MAP_AIRPORTS; i++) {
+        s_amb_apts[i] = make_apt_tag(s_amb, false, NULL, i);
+    }
+
     if (s_amb_trail_pts == NULL) {
         s_amb_trail_pts = heap_caps_calloc(MAX_AIRCRAFT, sizeof(*s_amb_trail_pts),
                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -3662,6 +4540,8 @@ static void amb_show(void)
     }
     flight_card_create(&s_amb_card, s_amb, cw, true);
     lv_obj_align(s_amb_card.box, LV_ALIGN_BOTTOM_LEFT, UISX(12), -UISY(12));
+    apt_card_create(&s_amb_apt_card, s_amb, cw, true);
+    lv_obj_align(s_amb_apt_card.box, LV_ALIGN_BOTTOM_LEFT, UISX(12), -UISY(12));
 
     s_amb_clock = make_label(s_amb, UIFONT(&lv_font_montserrat_32, &lv_font_montserrat_20), lv_color_hex(0xffffff));
     lv_obj_set_style_bg_color(s_amb_clock, lv_color_hex(0x000000), 0);
@@ -3792,6 +4672,7 @@ static void wake_display_eval(bool from_poll)
             }
             s_sel_ship_mmsi = 0;
             s_radar_ext_hex[0] = '\0';
+            s_radar_apt_icao[0] = '\0';
             s_selected = 0;
             strlcpy(s_selected_hex, s_shown[0].ac.hex, sizeof(s_selected_hex));
             s_radar_bub_off = false;
@@ -3822,6 +4703,7 @@ static void wake_display_eval(bool from_poll)
         if (s_view_mode != VIEW_RADAR) {
             apply_view(VIEW_RADAR);
         }
+        s_radar_apt_icao[0] = '\0';
         s_radar_bub_off = true;
         render_right();
         waveshare_rgb_lcd_bl_off();

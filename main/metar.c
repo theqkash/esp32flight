@@ -12,9 +12,13 @@
 static const char *TAG = "metar";
 
 static char s_metar[160];
+static char s_home_icao[5];
 
-bool metar_fetch(const char *icao)
+bool metar_fetch_for(const char *icao, char *out, size_t n)
 {
+    if (icao == NULL || icao[0] == '\0' || out == NULL || n == 0) {
+        return false;
+    }
     char url[128];
     snprintf(url, sizeof(url),
              "https://aviationweather.gov/api/data/metar?ids=%s&format=json", icao);
@@ -28,9 +32,9 @@ bool metar_fetch(const char *icao)
         const cJSON *first = cJSON_IsArray(root) ? cJSON_GetArrayItem(root, 0) : NULL;
         const cJSON *raw = first ? cJSON_GetObjectItem(first, "rawOb") : NULL;
         if (cJSON_IsString(raw)) {
-            strlcpy(s_metar, raw->valuestring, sizeof(s_metar));
+            strlcpy(out, raw->valuestring, n);
             ok = true;
-            ESP_LOGI(TAG, "%s", s_metar);
+            ESP_LOGI(TAG, "%s", out);
         }
         if (root != NULL) {
             cJSON_Delete(root);
@@ -40,15 +44,32 @@ bool metar_fetch(const char *icao)
     return ok;
 }
 
+bool metar_fetch(const char *icao)
+{
+    if (metar_fetch_for(icao, s_metar, sizeof(s_metar))) {
+        strlcpy(s_home_icao, icao, sizeof(s_home_icao));
+        return true;
+    }
+    return false;
+}
+
 const char *metar_get(void)
 {
     return s_metar;
 }
 
+const char *metar_home_icao(void)
+{
+    return s_home_icao;
+}
+
 static char s_taf[400];
 
-bool taf_fetch(const char *icao)
+bool taf_fetch_for(const char *icao, char *out, size_t n)
 {
+    if (icao == NULL || icao[0] == '\0' || out == NULL || n == 0) {
+        return false;
+    }
     char url[128];
     snprintf(url, sizeof(url),
              "https://aviationweather.gov/api/data/taf?ids=%s&format=raw", icao);
@@ -59,29 +80,34 @@ bool taf_fetch(const char *icao)
     bool ok = false;
     if (http_get_to_buffer_t(url, buf, 2048, NULL, 5000) == ESP_OK && buf[0] != '\0') {
         /* collapse the pretty-printed continuation lines into one string */
-        int o = 0;
+        size_t o = 0;
         bool sp = false;
-        for (const char *c = buf; *c != '\0' && o < (int)sizeof(s_taf) - 1; c++) {
+        for (const char *c = buf; *c != '\0' && o + 1 < n; c++) {
             if (*c == '\n' || *c == '\r' || *c == ' ') {
                 sp = o > 0;
                 continue;
             }
             if (sp) {
-                s_taf[o++] = ' ';
+                out[o++] = ' ';
                 sp = false;
             }
-            if (o < (int)sizeof(s_taf) - 1) {
-                s_taf[o++] = *c;
+            if (o + 1 < n) {
+                out[o++] = *c;
             }
         }
-        s_taf[o] = '\0';
+        out[o] = '\0';
         ok = o > 0;
         if (ok) {
-            ESP_LOGI(TAG, "TAF: %s", s_taf);
+            ESP_LOGI(TAG, "TAF: %s", out);
         }
     }
     free(buf);
     return ok;
+}
+
+bool taf_fetch(const char *icao)
+{
+    return taf_fetch_for(icao, s_taf, sizeof(s_taf));
 }
 
 const char *taf_get(void)
@@ -89,16 +115,19 @@ const char *taf_get(void)
     return s_taf;
 }
 
-/* Turn the raw METAR into a one-line human summary. Best-effort: unknown
+/* Turn a raw METAR into a one-line human summary. Best-effort: unknown
  * groups are skipped, so odd stations degrade to fewer segments. */
-const char *metar_decoded(char *out, size_t n)
+const char *metar_decode_raw(const char *raw, char *out, size_t n)
 {
     out[0] = '\0';
+    if (raw == NULL || raw[0] == '\0') {
+        return out;
+    }
     const settings_t *cfg = settings_get();
     int pl = cfg->lang;   /* language index for lang_metar_wx */
     size_t o = 0;
     char tok[24];
-    const char *c = s_metar;
+    const char *c = raw;
     int idx = 0;
     bool had_wx = false;
     int cover_max = -1, cover_ft = 0;
@@ -241,4 +270,9 @@ const char *metar_decoded(char *out, size_t n)
     }
     (void)had_wx;
     return out;
+}
+
+const char *metar_decoded(char *out, size_t n)
+{
+    return metar_decode_raw(s_metar, out, n);
 }

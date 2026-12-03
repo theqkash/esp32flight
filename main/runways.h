@@ -16,3 +16,17 @@ void runways_draw(uint16_t *fb, int w, int h, const tile_view_t *view);
 bool runways_approach(double lat, double lon, float track_deg, int alt_ft,
                       int vs_fpm, float gs_kts, char *icao_out, size_t icao_len,
                       int *eta_min);
+
+typedef struct {
+    char   icao[5];
+    double lat, lon;
+} runway_apt_t;
+
+/* List unique scheduled-service airports (from runways.tsv) inside a lat/lon
+ * bounding box, averaging their runway midpoints as the airport position. */
+int runways_list_in_bbox(double lat_s, double lat_n, double lon_w, double lon_e,
+                         runway_apt_t *out, int max);
+
+/* Format an airport's runways as e.g. "RWY 16/34 (3700m) · 14/32 (3300m)".
+ * Returns the number of runways found. */
+int runways_format_summary(const char *icao, char *out, size_t n);
