@@ -550,9 +550,12 @@ static void publish_web_state(const aircraft_list_t *list, const weather_t *wx,
                 cJSON_AddStringToObject(jf, "airline", rt->airline_name);
             }
         }
-        if (!cJSON_GetObjectItem(jf, "airline") && flight_is_airline(ac)) {
+        if (!cJSON_GetObjectItem(jf, "airline") && strlen(ac->callsign) >= 3) {
             char code[4] = { ac->callsign[0], ac->callsign[1], ac->callsign[2], '\0' };
-            const char *name = airlines_get_cached(code);
+            const char *name = airlines_override(code);
+            if (name == NULL && flight_is_airline(ac)) {
+                name = airlines_get_cached(code);
+            }
             if (name != NULL && name[0]) {
                 cJSON_AddStringToObject(jf, "airline", name);
             }

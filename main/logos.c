@@ -325,10 +325,67 @@ static void logo_fetch_want(const char *icao)
     }
 }
 
+/* Built-in 90x90 Rega (Swiss Air-Rescue) badge: red rounded square with a
+ * centered white Swiss cross. Overrides the stale Royal Ghanaian Airlines
+ * RGA.png on SPIFFS so OTA-only flashes show the right emblem immediately. */
+static const lv_img_dsc_t *rega_logo(void)
+{
+    static uint8_t     *s_buf;
+    static lv_img_dsc_t s_dsc;
+    if (s_buf != NULL) {
+        return &s_dsc;
+    }
+    const int W = 90, H = 90, R = 14;
+    s_buf = heap_caps_malloc((size_t)W * H * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_buf == NULL) {
+        return NULL;
+    }
+    /* RGB565 little-endian: Rega red #dc1414, white #ffffff, border #c8cdd5 */
+    const uint16_t col_red = (uint16_t)(((220 & 0xF8) << 8) | ((20 & 0xFC) << 3) | (20 >> 3));
+    const uint16_t col_wht = 0xFFFF;
+    const uint16_t col_bdr = (uint16_t)(((200 & 0xF8) << 8) | ((205 & 0xFC) << 3) | (213 >> 3));
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            int dx = 0, dy = 0;
+            if (x < R) dx = R - x;
+            else if (x >= W - R) dx = x - (W - 1 - R);
+            if (y < R) dy = R - y;
+            else if (y >= H - R) dy = y - (H - 1 - R);
+            int d2 = dx * dx + dy * dy;
+            uint8_t a = 255;
+            uint16_t c16 = col_red;
+            if (d2 > R * R) {
+                a = 0;
+            } else if (d2 > (R - 2) * (R - 2) && (dx > 0 || dy > 0)) {
+                c16 = col_bdr;
+            } else if (x < 2 || x >= W - 2 || y < 2 || y >= H - 2) {
+                c16 = col_bdr;
+            } else if ((x >= 36 && x < 54 && y >= 18 && y < 72) ||
+                       (y >= 36 && y < 54 && x >= 18 && x < 72)) {
+                c16 = col_wht;
+            }
+            size_t idx = ((size_t)y * W + x) * 3;
+            s_buf[idx]     = (uint8_t)(c16 & 0xFF);
+            s_buf[idx + 1] = (uint8_t)(c16 >> 8);
+            s_buf[idx + 2] = a;
+        }
+    }
+    s_dsc.header.always_zero = 0;
+    s_dsc.header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA;
+    s_dsc.header.w = W;
+    s_dsc.header.h = H;
+    s_dsc.data = s_buf;
+    s_dsc.data_size = (size_t)W * H * 3;
+    return &s_dsc;
+}
+
 const lv_img_dsc_t *logos_get(const char *airline_icao)
 {
     if (airline_icao == NULL || strlen(airline_icao) != 3) {
         return NULL;
+    }
+    if (strcasecmp(airline_icao, "RGA") == 0) {
+        return rega_logo();
     }
 
     s_tick++;

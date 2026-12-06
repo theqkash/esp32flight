@@ -6,6 +6,7 @@
 #include <string.h>
 #include "cJSON.h"
 #include "esp_log.h"
+#include "airlines.h"
 #include "airports.h"
 #include "esp_timer.h"
 #include "geo_math.h"
@@ -410,6 +411,10 @@ static esp_err_t adsbdb_route(char *buf, const char *callsign, route_info_t *out
             }
             if ((f = cJSON_GetObjectItem(airline, "icao")) && cJSON_IsString(f)) {
                 strlcpy(out->airline_icao, f->valuestring, sizeof(out->airline_icao));
+            }
+            const char *ov = airlines_override(out->airline_icao);
+            if (ov != NULL) {
+                strlcpy(out->airline_name, ov, sizeof(out->airline_name));
             }
         }
         const cJSON *orig = cJSON_GetObjectItem(fr, "origin");

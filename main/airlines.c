@@ -22,10 +22,36 @@ typedef struct {
 static airline_entry_t s_cache[AIRLINE_CACHE_SIZE];
 static int s_next;
 
+/* Local overrides for active operators whose 3-letter prefix collides with
+ * defunct airlines still returned by adsbdb.com (e.g. Swiss Air-Rescue Rega
+ * helicopters RGA01..RGA19 vs defunct Royal Ghanaian Airlines). */
+const char *airlines_override(const char *icao)
+{
+    if (icao == NULL || icao[0] == '\0') {
+        return NULL;
+    }
+    static const struct {
+        const char *icao;
+        const char *name;
+    } k_over[] = {
+        { "RGA", "Rega (Swiss Air-Rescue)" },
+    };
+    for (size_t i = 0; i < sizeof(k_over) / sizeof(k_over[0]); i++) {
+        if (strcasecmp(k_over[i].icao, icao) == 0) {
+            return k_over[i].name;
+        }
+    }
+    return NULL;
+}
+
 const char *airlines_get_cached(const char *icao)
 {
     if (icao == NULL || icao[0] == '\0') {
         return NULL;
+    }
+    const char *ov = airlines_override(icao);
+    if (ov != NULL) {
+        return ov;
     }
     for (int i = 0; i < AIRLINE_CACHE_SIZE; i++) {
         if (s_cache[i].used && strcmp(s_cache[i].icao, icao) == 0) {
@@ -37,6 +63,10 @@ const char *airlines_get_cached(const char *icao)
 
 const char *airlines_fetch(const char *icao)
 {
+    const char *ov = airlines_override(icao);
+    if (ov != NULL) {
+        return ov;
+    }
     const char *cached = airlines_get_cached(icao);
     if (cached != NULL) {
         return cached;

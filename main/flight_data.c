@@ -19,6 +19,11 @@ static const char *TAG = "flights";
 
 #define FETCH_BUF_SIZE (256 * 1024)
 
+static bool is_rega_heli(const char *cs)
+{
+    return strncasecmp(cs, "RGA", 3) == 0 && isdigit((unsigned char)cs[3]);
+}
+
 bool flight_is_airline(const aircraft_t *ac)
 {
     const char *cs = ac->callsign;
@@ -26,6 +31,11 @@ bool flight_is_airline(const aircraft_t *ac)
           isalpha((unsigned char)cs[1]) &&
           isalpha((unsigned char)cs[2]) &&
           isdigit((unsigned char)cs[3]))) {
+        return false;
+    }
+    /* Swiss Air-Rescue Rega helicopters (RGA01..RGA19) collide with defunct
+     * Royal Ghanaian Airlines (RGA) and do not fly scheduled airline routes. */
+    if (is_rega_heli(cs)) {
         return false;
     }
     /* Airline-shaped callsigns are also used by air taxis and club planes;
@@ -60,6 +70,9 @@ flight_class_t flight_class(const aircraft_t *ac)
     }
     if (c[0] == 'B' || c[0] == 'C') {
         return FCLS_OTHER;
+    }
+    if (is_rega_heli(ac->callsign)) {
+        return FCLS_HELI;
     }
     /* no category broadcast: judge by the callsign shape */
     return flight_is_airline(ac) ? FCLS_LINER : FCLS_OTHER;
