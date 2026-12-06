@@ -54,6 +54,8 @@ LV_IMG_DECLARE(img_drone);
 static lv_obj_t *s_overlay;
 static lv_point_t s_path[PATH_PTS];
 static lv_point_t s_trail_pts[TRAIL_LEN];
+static int16_t    s_trail_alt[TRAIL_LEN];
+static trail_gfx_t s_trail_gfx;
 static lv_img_dsc_t s_map_dsc, s_map_small_dsc;
 static uint8_t *s_map_data, *s_map_small_data;
 
@@ -324,20 +326,27 @@ static void build_content(void)
 
     lv_coord_t x, y;
 
-    /* breadcrumb trail */
+    /* breadcrumb trail colored by recorded FR24 altitude gradient */
     static float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
-    int tn = trails_get(ac->hex, tlat, tlon, TRAIL_LEN);
+    int tn = trails_get_alt(ac->hex, tlat, tlon, s_trail_alt, TRAIL_LEN);
     if (tn >= 2) {
+        int n = 0;
         for (int k = 0; k < tn; k++) {
             project(tlat[k], tlon[k], &x, &y);
-            s_trail_pts[k].x = x;
-            s_trail_pts[k].y = y;
+            if (n > 0 && abs(x - s_trail_pts[n - 1].x) > MAP_W / 2) {
+                n = 0;
+            }
+            s_trail_pts[n].x = x;
+            s_trail_pts[n].y = y;
+            s_trail_alt[n] = s_trail_alt[k];
+            n++;
         }
-        lv_obj_t *trail = lv_line_create(s_overlay);
-        lv_line_set_points(trail, s_trail_pts, tn);
-        lv_obj_set_style_line_width(trail, 2, 0);
-        lv_obj_set_style_line_color(trail, COL_PLANE, 0);
-        lv_obj_set_style_line_opa(trail, LV_OPA_60, 0);
+        if (n >= 2) {
+            s_trail_gfx.pts = s_trail_pts;
+            s_trail_gfx.alt_hft = s_trail_alt;
+            lv_obj_t *trail = trail_gfx_create(s_overlay, &s_trail_gfx);
+            trail_gfx_update(trail, &s_trail_gfx, (uint8_t)n, 3, LV_OPA_COVER);
+        }
     }
 
     if (have_route) {

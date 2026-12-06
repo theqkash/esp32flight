@@ -16,9 +16,10 @@ typedef struct {
     uint32_t last_cycle;
     float    lat[TRAIL_LEN];
     float    lon[TRAIL_LEN];
+    int16_t  alt_hft[TRAIL_LEN];   /* altitude in 100 ft units; -1 = on ground */
 } trail_t;
 
-/* Allocated in PSRAM on ESP32 so 15-min trails (~90 KB) don't touch internal RAM. */
+/* Allocated in PSRAM on ESP32 so 15-min trails (~112 KB) don't touch internal RAM. */
 static trail_t *s_trails;
 static uint32_t s_cycle;
 
@@ -76,6 +77,8 @@ void trails_update(const aircraft_list_t *list)
         }
         t->lat[t->head] = (float)ac->lat;
         t->lon[t->head] = (float)ac->lon;
+        t->alt_hft[t->head] = ac->on_ground ? -1
+                                            : (int16_t)(ac->alt_baro_ft > 0 ? ac->alt_baro_ft / 100 : 0);
         t->head = (t->head + 1) % TRAIL_LEN;
         if (t->n < TRAIL_LEN) {
             t->n++;
@@ -83,7 +86,7 @@ void trails_update(const aircraft_list_t *list)
     }
 }
 
-int trails_get(const char *hex, float *lat, float *lon, int max)
+int trails_get_alt(const char *hex, float *lat, float *lon, int16_t *alt_hft, int max)
 {
     if (s_trails == NULL) {
         return 0;
@@ -97,9 +100,17 @@ int trails_get(const char *hex, float *lat, float *lon, int max)
                 int idx = (start + (t->n - n) + k) % TRAIL_LEN;
                 lat[k] = t->lat[idx];
                 lon[k] = t->lon[idx];
+                if (alt_hft != NULL) {
+                    alt_hft[k] = t->alt_hft[idx];
+                }
             }
             return n;
         }
     }
     return 0;
+}
+
+int trails_get(const char *hex, float *lat, float *lon, int max)
+{
+    return trails_get_alt(hex, lat, lon, NULL, max);
 }

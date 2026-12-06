@@ -192,6 +192,8 @@ static lv_obj_t *s_emb_line, *s_emb_orig, *s_emb_dest, *s_emb_plane, *s_emb_trai
 static lv_obj_t *s_emb_line2;
 static lv_point_t s_emb_pts[33];
 static lv_point_t s_emb_trail_pts[TRAIL_LEN];
+static int16_t    s_emb_trail_alt[TRAIL_LEN];
+static trail_gfx_t s_emb_trail_gfx;
 
 /* Ambient map tile view (rendered by a worker task, CARTO tiles) */
 static uint16_t     *s_emb_tiles;
@@ -216,6 +218,8 @@ static lv_obj_t *s_amb;
 static lv_obj_t *s_amb_img;
 static lv_obj_t *s_amb_trails[MAX_AIRCRAFT];
 static lv_point_t (*s_amb_trail_pts)[TRAIL_LEN + 1];
+static int16_t    (*s_amb_trail_alt)[TRAIL_LEN + 1];
+static trail_gfx_t s_amb_trail_gfx[MAX_AIRCRAFT];
 static uint8_t s_amb_trail_n[MAX_AIRCRAFT];
 static lv_obj_t *s_amb_planes[MAX_AIRCRAFT];
 static lv_obj_t *s_amb_lbls[MAX_SHOWN];
@@ -661,6 +665,8 @@ static char          s_retro_map_key[48];
 /* Radar map background (home-area tiles) */
 static lv_obj_t     *s_radar_trails[MAX_AIRCRAFT];
 static lv_point_t   (*s_radar_trail_pts)[TRAIL_LEN + 1];
+static int16_t      (*s_radar_trail_alt)[TRAIL_LEN + 1];
+static trail_gfx_t   s_radar_trail_gfx[MAX_AIRCRAFT];
 static uint8_t       s_radar_trail_n[MAX_AIRCRAFT];
 static uint16_t     *s_radar_tiles;
 static lv_img_dsc_t  s_radar_tiles_dsc;
@@ -1671,11 +1677,9 @@ static void build_map_panel(lv_obj_t *scr)
     lv_obj_set_pos(s_emb_img, (EMB_MAP_W - EMB_BASE_W) / 2,
                              (EMB_MAP_H - EMB_BASE_H) / 2);
 
-    s_emb_trail = lv_line_create(s_map_panel);
-    lv_obj_set_style_line_width(s_emb_trail, 2, 0);
-    lv_obj_set_style_line_color(s_emb_trail, lv_color_hex(0xffd166), 0);
-    lv_obj_set_style_line_opa(s_emb_trail, LV_OPA_60, 0);
-    lv_obj_add_flag(s_emb_trail, LV_OBJ_FLAG_HIDDEN);
+    s_emb_trail_gfx.pts = s_emb_trail_pts;
+    s_emb_trail_gfx.alt_hft = s_emb_trail_alt;
+    s_emb_trail = trail_gfx_create(s_map_panel, &s_emb_trail_gfx);
 
     s_emb_line = lv_line_create(s_map_panel);
     lv_obj_set_style_line_width(s_emb_line, 2, 0);
@@ -1764,20 +1768,21 @@ static void render_map_panel(void)
 
     emb_tiles_want(ac, rt);
 
-    /* breadcrumb trail of the selected aircraft */
+    /* breadcrumb trail of the selected aircraft (FR24 altitude gradient) */
     static float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
-    int tn = trails_get(ac->hex, tlat, tlon, TRAIL_LEN);
-    if (tn >= 2) {
-        for (int k = 0; k < tn; k++) {
-            project_emb(tlat[k], tlon[k], &x, &y);
-            s_emb_trail_pts[k].x = x;
-            s_emb_trail_pts[k].y = y;
+    int tn = trails_get_alt(ac->hex, tlat, tlon, s_emb_trail_alt, TRAIL_LEN);
+    int en = 0;
+    for (int k = 0; k < tn; k++) {
+        project_emb(tlat[k], tlon[k], &x, &y);
+        if (en > 0 && abs(x - s_emb_trail_pts[en - 1].x) > EMB_MAP_W / 2) {
+            en = 0;
         }
-        lv_line_set_points(s_emb_trail, s_emb_trail_pts, tn);
-        lv_obj_clear_flag(s_emb_trail, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(s_emb_trail, LV_OBJ_FLAG_HIDDEN);
+        s_emb_trail_pts[en].x = x;
+        s_emb_trail_pts[en].y = y;
+        s_emb_trail_alt[en] = s_emb_trail_alt[k];
+        en++;
     }
+    trail_gfx_update(s_emb_trail, &s_emb_trail_gfx, (uint8_t)en, 3, LV_OPA_COVER);
 
     if (rt != NULL) {
         double glat[33], glon[33];
@@ -2107,17 +2112,6 @@ static void radar_apt_cb(lv_event_t *e)
         s_radar_bub_off = true;
     }
     render_radar_panel();
-}
-
-static lv_obj_t *make_trail_line(lv_obj_t *parent)
-{
-    lv_obj_t *ln = lv_line_create(parent);
-    lv_obj_set_style_line_width(ln, 2, 0);
-    lv_obj_set_style_line_rounded(ln, true, 0);
-    lv_obj_set_style_line_opa(ln, LV_OPA_60, 0);
-    lv_obj_clear_flag(ln, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(ln, LV_OBJ_FLAG_HIDDEN);
-    return ln;
 }
 
 /* Format airport as "London LHR (GB)" with graceful fallbacks. */
@@ -2953,8 +2947,14 @@ static void build_radar_panel(lv_obj_t *scr)
         s_radar_trail_pts = heap_caps_calloc(MAX_AIRCRAFT, sizeof(*s_radar_trail_pts),
                                              MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
+    if (s_radar_trail_alt == NULL) {
+        s_radar_trail_alt = heap_caps_calloc(MAX_AIRCRAFT, sizeof(*s_radar_trail_alt),
+                                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
     for (int i = 0; i < MAX_AIRCRAFT; i++) {
-        s_radar_trails[i] = make_trail_line(s_radar_panel);
+        s_radar_trail_gfx[i].pts = s_radar_trail_pts ? s_radar_trail_pts[i] : NULL;
+        s_radar_trail_gfx[i].alt_hft = s_radar_trail_alt ? s_radar_trail_alt[i] : NULL;
+        s_radar_trails[i] = trail_gfx_create(s_radar_panel, &s_radar_trail_gfx[i]);
     }
     for (int i = 0; i < MAX_AIRCRAFT; i++) {
         s_radar_dots[i] = plane_img(s_radar_panel);
@@ -3573,7 +3573,7 @@ static void render_radar_panel(void)
         }
     }
     bool planes_on = view_shows_planes();
-    bool trails_on = settings_get()->show_trails && s_radar_trail_pts != NULL;
+    bool trails_on = settings_get()->show_trails && s_radar_trail_pts != NULL && s_radar_trail_alt != NULL;
     bool smooth_on = settings_get()->smooth_motion;
     for (int i = 0; i < MAX_AIRCRAFT; i++) {
         s_radar_trail_n[i] = 0;
@@ -3626,12 +3626,14 @@ static void render_radar_panel(void)
         uint32_t bub_idx = s_radar_card.box != NULL ? lv_obj_get_index(s_radar_card.box) : 0;
         if (trails_on && s_radar_trails[i] != NULL) {
             static float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
-            int tn = trails_get(t->hex, tlat, tlon, TRAIL_LEN);
+            static int16_t talt[TRAIL_LEN];
+            int tn = trails_get_alt(t->hex, tlat, tlon, talt, TRAIL_LEN);
             bool drop_head = smooth_on && i < s_mot_count && s_mot[i].valid && s_mot[i].has_seg;
             if (drop_head && tn > 0) {
                 tn--;   /* keep trail behind the smoothly gliding plane */
             }
             lv_point_t *pts = s_radar_trail_pts[i];
+            int16_t *alts = s_radar_trail_alt[i];
             int n = 0;
             for (int k = 0; k < tn; k++) {
                 int px, py;
@@ -3653,30 +3655,32 @@ static void render_radar_panel(void)
                 }
                 pts[n].x = (lv_coord_t)px;
                 pts[n].y = (lv_coord_t)py;
+                alts[n] = talt[k];
                 n++;
             }
             if (drop_head && n > 0 && n <= TRAIL_LEN) {
                 pts[n].x = (lv_coord_t)x;
                 pts[n].y = (lv_coord_t)y;
+                alts[n] = t->ground ? -1 : (int16_t)(t->alt_ft > 0 ? t->alt_ft / 100 : 0);
                 n++;
             }
             if (n >= 2) {
                 s_radar_trail_n[i] = (uint8_t)n;
-                lv_obj_set_style_line_color(s_radar_trails[i], pcol, 0);
-                lv_obj_set_style_line_opa(s_radar_trails[i],
-                                          sel ? LV_OPA_COVER : LV_OPA_50, 0);
-                lv_line_set_points(s_radar_trails[i], pts, (uint16_t)n);
+                trail_gfx_update(s_radar_trails[i], &s_radar_trail_gfx[i],
+                                 (uint8_t)n, sel ? 3 : 2,
+                                 sel ? LV_OPA_COVER : LV_OPA_60);
                 if (sel && bub_idx >= 2 * MAX_AIRCRAFT) {
                     uint32_t top = bub_idx - MAX_AIRCRAFT - 1;
                     if (lv_obj_get_index(s_radar_trails[i]) != top) {
                         lv_obj_move_to_index(s_radar_trails[i], (int32_t)top);
                     }
                 }
-                lv_obj_clear_flag(s_radar_trails[i], LV_OBJ_FLAG_HIDDEN);
             } else {
+                s_radar_trail_gfx[i].n = 0;
                 lv_obj_add_flag(s_radar_trails[i], LV_OBJ_FLAG_HIDDEN);
             }
         } else if (s_radar_trails[i] != NULL) {
+            s_radar_trail_gfx[i].n = 0;
             lv_obj_add_flag(s_radar_trails[i], LV_OBJ_FLAG_HIDDEN);
         }
         obj_set_pos_if_changed(s_radar_dots[i], x - 14, y - 14);   /* UIZOOM keeps the 28px box */
@@ -4078,13 +4082,14 @@ static void render_ambient(void)
      * world projection stays for the pre-location boot state only. */
     bool proj_usable = s_amb_view_ok || !s_home_ok;
     /* every aircraft in range gets a sprite (and optional trail underneath) */
-    bool amb_trails_on = settings_get()->show_trails && s_amb_trail_pts != NULL;
+    bool amb_trails_on = settings_get()->show_trails && s_amb_trail_pts != NULL && s_amb_trail_alt != NULL;
     bool amb_smooth_on = settings_get()->smooth_motion;
     for (int i = 0; i < MAX_AIRCRAFT; i++) {
         s_amb_trail_n[i] = 0;
         if (i >= s_all_count || !proj_usable) {
             lv_obj_add_flag(s_amb_planes[i], LV_OBJ_FLAG_HIDDEN);
             if (s_amb_trails[i] != NULL) {
+                s_amb_trail_gfx[i].n = 0;
                 lv_obj_add_flag(s_amb_trails[i], LV_OBJ_FLAG_HIDDEN);
             }
             continue;
@@ -4097,6 +4102,7 @@ static void render_ambient(void)
         if (x < -14 || x > SCR_W + 14 || y < -14 || y > SCR_H + 14) {
             lv_obj_add_flag(s_amb_planes[i], LV_OBJ_FLAG_HIDDEN);
             if (s_amb_trails[i] != NULL) {
+                s_amb_trail_gfx[i].n = 0;
                 lv_obj_add_flag(s_amb_trails[i], LV_OBJ_FLAG_HIDDEN);
             }
             continue;
@@ -4106,12 +4112,14 @@ static void render_ambient(void)
         uint32_t lbl0_idx = s_amb_lbls[0] != NULL ? lv_obj_get_index(s_amb_lbls[0]) : 0;
         if (amb_trails_on && s_amb_trails[i] != NULL) {
             static float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
-            int tn = trails_get(s_all[i].hex, tlat, tlon, TRAIL_LEN);
+            static int16_t talt[TRAIL_LEN];
+            int tn = trails_get_alt(s_all[i].hex, tlat, tlon, talt, TRAIL_LEN);
             bool drop_head = amb_smooth_on && i < s_mot_count && s_mot[i].valid && s_mot[i].has_seg;
             if (drop_head && tn > 0) {
                 tn--;
             }
             lv_point_t *pts = s_amb_trail_pts[i];
+            int16_t *alts = s_amb_trail_alt[i];
             int n = 0;
             for (int k = 0; k < tn; k++) {
                 lv_coord_t px, py;
@@ -4121,30 +4129,33 @@ static void render_ambient(void)
                 }
                 pts[n].x = px;
                 pts[n].y = py;
+                alts[n] = talt[k];
                 n++;
             }
             if (drop_head && n > 0 && n <= TRAIL_LEN) {
                 pts[n].x = x;
                 pts[n].y = y;
+                alts[n] = s_all[i].ground ? -1
+                                          : (int16_t)(s_all[i].alt_ft > 0 ? s_all[i].alt_ft / 100 : 0);
                 n++;
             }
             if (n >= 2) {
                 s_amb_trail_n[i] = (uint8_t)n;
-                lv_obj_set_style_line_color(s_amb_trails[i], pcol, 0);
-                lv_obj_set_style_line_opa(s_amb_trails[i],
-                                          sel ? LV_OPA_COVER : LV_OPA_50, 0);
-                lv_line_set_points(s_amb_trails[i], pts, (uint16_t)n);
+                trail_gfx_update(s_amb_trails[i], &s_amb_trail_gfx[i],
+                                 (uint8_t)n, sel ? 3 : 2,
+                                 sel ? LV_OPA_COVER : LV_OPA_60);
                 if (sel && lbl0_idx >= 2 * MAX_AIRCRAFT) {
                     uint32_t top = lbl0_idx - MAX_AIRCRAFT - 1;
                     if (lv_obj_get_index(s_amb_trails[i]) != top) {
                         lv_obj_move_to_index(s_amb_trails[i], (int32_t)top);
                     }
                 }
-                lv_obj_clear_flag(s_amb_trails[i], LV_OBJ_FLAG_HIDDEN);
             } else {
+                s_amb_trail_gfx[i].n = 0;
                 lv_obj_add_flag(s_amb_trails[i], LV_OBJ_FLAG_HIDDEN);
             }
         } else if (s_amb_trails[i] != NULL) {
+            s_amb_trail_gfx[i].n = 0;
             lv_obj_add_flag(s_amb_trails[i], LV_OBJ_FLAG_HIDDEN);
         }
         img_src_if_changed(s_amb_planes[i], class_sprite(s_all[i].fcls));
@@ -4341,6 +4352,7 @@ static void amb_close(void)
         memset(&s_amb_apt_card, 0, sizeof(s_amb_apt_card));
         memset(s_amb_apts, 0, sizeof(s_amb_apts));
         memset(s_amb_trails, 0, sizeof(s_amb_trails));
+        memset(s_amb_trail_gfx, 0, sizeof(s_amb_trail_gfx));
         memset(s_amb_trail_n, 0, sizeof(s_amb_trail_n));
         /* The canvas is boot-allocated and permanent: freeing it under
          * pressure used to guarantee the re-allocation would fail later
@@ -4519,8 +4531,14 @@ static void amb_show(void)
         s_amb_trail_pts = heap_caps_calloc(MAX_AIRCRAFT, sizeof(*s_amb_trail_pts),
                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
+    if (s_amb_trail_alt == NULL) {
+        s_amb_trail_alt = heap_caps_calloc(MAX_AIRCRAFT, sizeof(*s_amb_trail_alt),
+                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
     for (int i = 0; i < MAX_AIRCRAFT; i++) {
-        s_amb_trails[i] = make_trail_line(s_amb);
+        s_amb_trail_gfx[i].pts = s_amb_trail_pts ? s_amb_trail_pts[i] : NULL;
+        s_amb_trail_gfx[i].alt_hft = s_amb_trail_alt ? s_amb_trail_alt[i] : NULL;
+        s_amb_trails[i] = trail_gfx_create(s_amb, &s_amb_trail_gfx[i]);
     }
     for (int i = 0; i < MAX_AIRCRAFT; i++) {
         s_amb_planes[i] = plane_img(s_amb);
@@ -5594,7 +5612,9 @@ static void motion_tick_cb(lv_timer_t *timer)
                 if (abs(x - tip->x) + abs(y - tip->y) >= 4) {
                     tip->x = x;
                     tip->y = y;
-                    lv_line_set_points(s_amb_trails[i], s_amb_trail_pts[i], s_amb_trail_n[i]);
+                    trail_gfx_update(s_amb_trails[i], &s_amb_trail_gfx[i],
+                                     s_amb_trail_n[i], s_amb_trail_gfx[i].width,
+                                     s_amb_trail_gfx[i].opa);
                 }
             }
         }
@@ -5670,7 +5690,9 @@ static void motion_tick_cb(lv_timer_t *timer)
                 if (abs(x - tip->x) + abs(y - tip->y) >= 4) {
                     tip->x = (lv_coord_t)x;
                     tip->y = (lv_coord_t)y;
-                    lv_line_set_points(s_radar_trails[i], s_radar_trail_pts[i], s_radar_trail_n[i]);
+                    trail_gfx_update(s_radar_trails[i], &s_radar_trail_gfx[i],
+                                     s_radar_trail_n[i], s_radar_trail_gfx[i].width,
+                                     s_radar_trail_gfx[i].opa);
                 }
             }
         }

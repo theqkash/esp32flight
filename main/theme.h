@@ -21,5 +21,20 @@ const app_theme_t *app_theme(void);
 
 const char *theme_names_option_string(void);   /* "Dark\nLight\nBlack..." */
 
-/* FR24-style altitude color: low = warm, cruise = cool. */
+/* Smooth FR24-style altitude gradient: white (ground) -> yellow -> green ->
+ * cyan -> blue -> purple -> magenta-red (42,000+ ft). */
 lv_color_t alt_color(int alt_ft, bool on_ground);
+
+/* Multi-color altitude-gradient trail widget drawn directly in LVGL's draw
+ * pass so each segment preserves the altitude color it was recorded at,
+ * with zero extra child widgets. */
+typedef struct {
+    lv_point_t *pts;       /* parent-local coordinates */
+    int16_t    *alt_hft;   /* per-point altitude in 100 ft units (-1 = ground) */
+    uint8_t     n;         /* point count */
+    uint8_t     width;     /* line thickness in px (2 normal, 3 selected) */
+    lv_opa_t    opa;       /* opacity (LV_OPA_60 normal, LV_OPA_COVER selected) */
+} trail_gfx_t;
+
+lv_obj_t *trail_gfx_create(lv_obj_t *parent, trail_gfx_t *g);
+void trail_gfx_update(lv_obj_t *obj, trail_gfx_t *g, uint8_t n, uint8_t width, lv_opa_t opa);
