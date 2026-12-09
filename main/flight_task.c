@@ -971,7 +971,8 @@ static void flight_task(void *arg)
         /* Weather for the header, refreshed every 15 min */
         int64_t now_ms = esp_timer_get_time() / 1000;
         if (primed && (last_weather_ms < 0 || now_ms - last_weather_ms > 15 * 60 * 1000)) {
-            if (weather_fetch(lat, lon, &wx) == ESP_OK) {
+            bool wx_fetched = weather_fetch(lat, lon, &wx) == ESP_OK;
+            if (wx_fetched) {
                 /* Daylight saving: the home offset was only looked up at
                  * boot, so the clock stayed an hour off after the change
                  * until a restart. The weather answer carries today's
@@ -1012,7 +1013,9 @@ static void flight_task(void *arg)
                 dailystats_update(date, s_stats.unique, s_stats.max_alt_ft,
                                   (int)s_stats.max_gs_kt, (int)s_stats.max_dist_km);
             }
-            last_weather_ms = now_ms;
+            /* a failed fetch (Wi-Fi blip, API hiccup) retries in 2 min
+             * instead of leaving the header without weather for 15 */
+            last_weather_ms = wx_fetched ? now_ms : now_ms - 13 * 60 * 1000;
         }
         if (primed) {
             extras_poll(lat, lon);

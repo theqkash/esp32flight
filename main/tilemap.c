@@ -419,6 +419,7 @@ typedef struct {
     uint8_t *buf;
     size_t   cap;
     size_t   len;
+    bool     overflow;   /* the response did not fit: a cut-off PNG */
 } tile_sink_t;
 
 static esp_err_t tile_http_cb(esp_http_client_event_t *evt)
@@ -428,6 +429,7 @@ static esp_err_t tile_http_cb(esp_http_client_event_t *evt)
         size_t n = evt->data_len;
         if (n > s->cap - s->len) {
             n = s->cap - s->len;
+            s->overflow = true;
         }
         memcpy(s->buf + s->len, evt->data, n);
         s->len += n;
@@ -521,12 +523,17 @@ static bool blit_tile(esp_http_client_handle_t client, tile_sink_t *sink,
         char url[192];
         tile_source_url(url, sizeof(url), z, tx, ty);
         sink->len = 0;
+        sink->overflow = false;
         esp_http_client_set_url(client, url);
         esp_err_t err = esp_http_client_perform(client);
         int status = esp_http_client_get_status_code(client);
-        if (err != ESP_OK || status != 200 || sink->len < 8) {
-            ESP_LOGW(TAG, "tile %d/%d/%d: %s http=%d len=%u",
-                     z, tx, ty, esp_err_to_name(err), status, (unsigned)sink->len);
+        /* A tile larger than the buffer used to be cut off silently and
+         * then cached in RAM and on flash: every later render failed to
+         * decode it, for good. Never keep a cut-off tile. */
+        if (err != ESP_OK || status != 200 || sink->len < 8 || sink->overflow) {
+            ESP_LOGW(TAG, "tile %d/%d/%d: %s http=%d len=%u%s",
+                     z, tx, ty, esp_err_to_name(err), status, (unsigned)sink->len,
+                     sink->overflow ? " (larger than the buffer)" : "");
             /* after a TLS-level error the session context may be gone; reusing
              * the connection crashes inside mbedtls_ssl_write. Force a clean
              * reconnect for the next tile. */
@@ -709,10 +716,11 @@ static void blit_rain_tile(esp_http_client_handle_t client, tile_sink_t *sink,
         char url[224];
         snprintf(url, sizeof(url), "%s/256/%d/%d/%d/2/1_1.png", frame, zc, ptx, pty);
         sink->len = 0;
+        sink->overflow = false;
         esp_http_client_set_url(client, url);
         esp_err_t err = esp_http_client_perform(client);
         int status = esp_http_client_get_status_code(client);
-        if (err != ESP_OK || status != 200 || sink->len < 8) {
+        if (err != ESP_OK || status != 200 || sink->len < 8 || sink->overflow) {
             esp_http_client_close(client);
             return;
         }

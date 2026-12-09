@@ -84,12 +84,25 @@ esp_err_t wifi_mgr_start(void)
         strlcpy((char *)wifi_config.sta.ssid, st->wifi_ssid, sizeof(wifi_config.sta.ssid));
         strlcpy((char *)wifi_config.sta.password, st->wifi_pass, sizeof(wifi_config.sta.password));
         wifi_config.sta.threshold.authmode = st->wifi_pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+        /* Mesh and multi-AP homes: the default fast scan joins the first
+         * access point it hears with this SSID, often a weak one across
+         * the house. Scan every channel and take the strongest. */
+        wifi_config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+        wifi_config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
         ESP_LOGI(TAG, "connecting to \"%s\"", st->wifi_ssid);
     } else {
         ESP_LOGW(TAG, "no SSID configured; Wi-Fi up for scanning only");
     }
     ESP_ERROR_CHECK(esp_wifi_start());
+#if !CONFIG_IDF_TARGET_ESP32P4 && !CONFIG_CANFLIGHT_BOARD_PANDATOUCH && \
+    !CONFIG_CANFLIGHT_BOARD_WAVESHARE_7C
+    /* Mains-powered desk display: modem power save only adds latency
+     * (the radio sleeps between beacons) and drops more packets at a weak
+     * signal. Off, except on the battery boards and the P4 boards whose
+     * Wi-Fi lives on the ESP32-C6. */
+    esp_wifi_set_ps(WIFI_PS_NONE);
+#endif
     return ESP_OK;
 }
 

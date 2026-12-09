@@ -417,13 +417,20 @@ static esp_err_t fetch_internet(double lat, double lon, int radius_nm,
              * often present elsewhere. */
             if (!s_first_fetch) {
                 aircraft_list_t *extra = heap_caps_malloc(sizeof(*extra), MALLOC_CAP_SPIRAM);
+                /* The union is a bonus: a dead or slow extra source must not
+                 * stall the whole cycle. 5 s for the pass, 4 s per request. */
+                int64_t union_start_ms = esp_timer_get_time() / 1000;
                 for (int j = 0; extra != NULL && j < N_SOURCES; j++) {
                     if (j == i || now_ms < s_parked_until_ms[j]) {
                         continue;
                     }
+                    if (esp_timer_get_time() / 1000 - union_start_ms > 5000) {
+                        ESP_LOGW(TAG, "union pass over its 5 s budget, skipping the rest");
+                        break;
+                    }
                     char url2[128];
                     snprintf(url2, sizeof(url2), src_fmt[j], lat, lon, radius_nm);
-                    esp_err_t jerr = http_get_keepalive(j, url2, buf, FETCH_BUF_SIZE, NULL);
+                    esp_err_t jerr = http_get_keepalive_t(j, url2, buf, FETCH_BUF_SIZE, NULL, 4000);
                     park_if_refused(j, jerr, now_ms);
                     if (jerr != ESP_OK || parse_point_response(buf, lat, lon, extra) != ESP_OK) {
                         continue;
