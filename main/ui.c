@@ -648,6 +648,8 @@ static void cycle_timer_cb(lv_timer_t *t)
 
 static void emb_release(void);
 
+static int view_step(int from, int dir);
+
 static void apply_view(int mode)
 {
     int prev = s_view_mode;
@@ -697,12 +699,36 @@ static void apply_view(int mode)
         lv_timer_pause(s_cycle_timer);
         break;
     }
+    /* the button shows where the next press goes, skipped views included */
+    static const char *const k_view_icon[VIEW_COUNT] = {
+        LV_SYMBOL_LIST, LV_SYMBOL_LOOP, LV_SYMBOL_GPS, LV_SYMBOL_BARS, LV_SYMBOL_EYE_OPEN
+    };
+    lv_label_set_text(s_mode_btn_label, k_view_icon[view_step(s_view_mode, 1)]);
     render_right();
+}
+
+/* #63: the header button (and next/prev_view) only visits the views
+ * picked in settings; an empty pick means all of them. */
+static bool view_in_cycle(int v)
+{
+    uint8_t m = settings_get()->view_mask & 0x1F;
+    return m == 0 || (m & (1u << v));
+}
+
+static int view_step(int from, int dir)
+{
+    for (int i = 1; i <= VIEW_COUNT; i++) {
+        int v = ((from + dir * i) % VIEW_COUNT + VIEW_COUNT) % VIEW_COUNT;
+        if (view_in_cycle(v)) {
+            return v;
+        }
+    }
+    return from;
 }
 
 static void mode_click_cb(lv_event_t *e)
 {
-    apply_view(s_view_mode + 1);
+    apply_view(view_step(s_view_mode, 1));
 }
 
 void ui_set_list_mode(int mode)
@@ -720,9 +746,11 @@ void ui_set_list_mode(int mode)
 
 static void emb_release(void)
 {
-    if (!s_emb_busy && s_emb_tiles != NULL) {
-        free(s_emb_tiles);
-        s_emb_tiles = NULL;
+    /* The route-map canvas is allocated once at boot and has to stay:
+     * nothing reallocates it, so freeing it here left the route map
+     * blank for the rest of the session after the first time the view
+     * was left (#69). Only forget what it shows. */
+    if (!s_emb_busy) {
         s_emb_view_ok = false;
         s_emb_key[0] = '\0';
     }
@@ -2653,6 +2681,11 @@ static void render_ambient(void)
             snprintf(txt, sizeof(txt), "%s",
                      ac->callsign[0] ? ac->callsign : ac->hex);
         }
+        if (settings_get()->amb_no_labels) {
+            /* #58: just the map and the planes; a tap still shows the bubble */
+            lv_obj_add_flag(s_amb_lbls[i], LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
         lv_label_set_text(s_amb_lbls[i], txt);
         int lx = x + 16, ly = y - 8;
         if (lx > SCR_W - 110) {
@@ -3561,7 +3594,14 @@ static void build_detail(lv_obj_t *scr)
  * #50) get the big type tier; the big fonts are only compiled for those. */
 #if defined(APKFLIGHT) || defined(CONFIG_IDF_TARGET_ESP32P4) || \
     defined(CONFIG_CANFLIGHT_BOARD_WAVESHARE_7B)
+    /* The 7B's 600 px leave only 120 px of vertical slack below the
+     * 432 px design block, short of the 160 the P4 panels clear, but the
+     * big tier fits it fine (#57, verified on hardware by bteskera). */
+#if defined(CONFIG_CANFLIGHT_BOARD_WAVESHARE_7B)
+    s_big = true;
+#else
     s_big = DTL_VEXT >= 160;
+#endif
     s_f_code = s_big ? UIFONT(&lv_font_montserrat_44, &lv_font_montserrat_28) : UIFONT(&lv_font_montserrat_32, &lv_font_montserrat_20);
     s_f_val = s_big ? UIFONT(&lv_font_montserrat_28, &lv_font_montserrat_16) : UIFONT(&lv_font_montserrat_20, &lv_font_montserrat_12);
     s_f_name = s_big ? UIFONT(&font_pl_20, &font_pl_12) : UIFONT(&font_pl_16, &font_pl_10);
@@ -4545,8 +4585,7 @@ bool ui_input_action(const char *a)
         lv_disp_trig_activity(NULL);
     }
     if (strcmp(a, "next_view") == 0 || strcmp(a, "prev_view") == 0) {
-        int v = (s_view_mode + (a[0] == 'n' ? 1 : 4)) % 5;
-        apply_view(v);
+        apply_view(view_step(s_view_mode, a[0] == 'n' ? 1 : -1));
         return true;
     }
     if (strcmp(a, "next_ac") == 0 || strcmp(a, "prev_ac") == 0) {
