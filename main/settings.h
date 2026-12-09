@@ -82,6 +82,7 @@ typedef struct {
     int8_t  view_min_elev;    /* degrees above the horizon (roofs, trees) */
     bool    amb_no_labels;    /* sky screensaver: planes without callsign labels (#58) */
     uint8_t view_mask;        /* views in the header cycle, bit = view, 0 = all (#63) */
+    /* 0.4.9 (app blob v8 reads a v7 file as the prefix up to smooth_motion) */
     bool    smooth_motion;    /* dead-reckon + blend aircraft positions between polls */
     bool    show_trails;      /* breadcrumb trails behind all aircraft on radar/ambient */
     bool    wake_display;     /* keep screen off until a plane enters wake_radius_nm */

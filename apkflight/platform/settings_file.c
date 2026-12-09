@@ -13,7 +13,7 @@
 
 #define SETTINGS_PATH "/assets/settings.bin"
 #define SETTINGS_MAGIC 0x414B4631u   /* "AKF1" */
-#define SETTINGS_VER   7
+#define SETTINGS_VER   8
 
 static settings_t s_settings;
 
@@ -46,6 +46,7 @@ static void set_defaults(void)
     s_settings.view_az_from = 200;
     s_settings.view_az_to = 340;
     s_settings.view_min_elev = 3;
+    s_settings.wake_radius_nm = 5;
 }
 
 void settings_load(void)
@@ -62,6 +63,12 @@ void settings_load(void)
         settings_t tmp;
         if (ver == SETTINGS_VER && fread(&tmp, sizeof(tmp), 1, f) == 1) {
             s_settings = tmp;
+        } else if (ver == 7) {
+            /* v7 = 0.4.8 layout, a prefix up to the 0.4.9 fields */
+            size_t v7 = offsetof(settings_t, smooth_motion);
+            if (fread(&tmp, 1, sizeof(tmp), f) == v7) {
+                memcpy(&s_settings, &tmp, v7);
+            }
         } else if (ver == 6) {
             /* v6 = 0.4.7 layout, a prefix up to the window view fields */
             size_t v6 = offsetof(settings_t, view_enabled);
