@@ -80,6 +80,8 @@ typedef struct {
     int16_t view_az_from;     /* sector start, degrees true, clockwise to view_az_to */
     int16_t view_az_to;
     int8_t  view_min_elev;    /* degrees above the horizon (roofs, trees) */
+    bool    amb_no_labels;    /* sky screensaver: planes without callsign labels (#58) */
+    uint8_t view_mask;        /* views in the header cycle, bit = view, 0 = all (#63) */
 } settings_t;
 
 /* Load from NVS (menuconfig values as first-boot defaults). Call once at

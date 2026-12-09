@@ -228,6 +228,16 @@ static const char INDEX_HTML[] =
 "<div><label>Route on list and radar</label><select id='c_show_route'><option value='0'>off</option><option value='1'>on</option></select>"
 "<div class='help'>Origin and destination codes on list rows, cities in the tapped-aircraft bubble.</div></div>"
 "<div><label>Screensaver style</label><select id='c_amb_style'><option value='0'>sky map</option><option value='1'>retro radar</option></select></div>"
+"<div><label>Labels on the sky screensaver</label><select id='c_amb_no_labels'><option value='0'>callsign labels (default)</option><option value='1'>planes only</option></select>"
+"<div class='help'>Planes only keeps the map clear near busy airports; tap a plane for its details.</div></div>"
+"<div><label>Views in the header button cycle</label>"
+"<div style='display:flex;gap:10px;flex-wrap:wrap;padding:6px 0'>"
+"<label><input type='checkbox' id='c_vw0'> details</label>"
+"<label><input type='checkbox' id='c_vw1'> route map</label>"
+"<label><input type='checkbox' id='c_vw2'> radar</label>"
+"<label><input type='checkbox' id='c_vw3'> stats</label>"
+"<label><input type='checkbox' id='c_vw4'> retro</label>"
+"</div><div class='help'>Unchecked views are skipped by the button and by next/prev_view. Nothing checked = all.</div></div>"
 "<div><label>Altitude from (ft, 0 = off)</label><input id='c_alt_min_ft' type='number'></div>"
 "<div><label>Altitude to (ft, 0 = off)</label><input id='c_alt_max_ft' type='number'></div>"
 "<div><label>Airport (ICAO or IATA)</label><input id='c_filter_airport' placeholder='KRK'>"
@@ -562,6 +572,7 @@ static const char INDEX_HTML[] =
 "if(el.tagName==='SELECT')el.value=(c[k]===true||c[k]===1||c[k]==='1')?1:( +c[k]||0);else el.value=c[k];}"
 "document.getElementById('c_theme').value=c.theme;document.getElementById('c_lang').value=c.lang;"
 "const cm=c.show_classes==null?31:c.show_classes;for(let i=0;i<5;i++)document.getElementById('c_cls'+i).checked=!!(cm>>i&1);"
+"const vm=c.view_mask?c.view_mask:31;for(let i=0;i<5;i++)document.getElementById('c_vw'+i).checked=!!(vm>>i&1);"
 "const mm=v=>`${String(Math.floor(v/60)).padStart(2,'0')}:${String(v%60).padStart(2,'0')}`;"
 "document.getElementById('c_night_start').value=mm(c.night_start_min||1380);"
 "document.getElementById('c_night_end').value=mm(c.night_end_min||390);"
@@ -593,6 +604,8 @@ static const char INDEX_HTML[] =
 "c.fixed=document.getElementById('c_fixed').value==='1';"
 "c.hide_ground=document.getElementById('c_hide_ground').value==='1';"
 "c.show_classes=0;for(let i=0;i<5;i++)if(document.getElementById('c_cls'+i).checked)c.show_classes|=1<<i;"
+"c.view_mask=0;for(let i=0;i<5;i++)if(document.getElementById('c_vw'+i).checked)c.view_mask|=1<<i;if(c.view_mask===31)c.view_mask=0;"
+"c.amb_no_labels=document.getElementById('c_amb_no_labels').value==='1';"
 "c.rain_overlay=document.getElementById('c_rain_overlay').value==='1';"
 "c.show_route=document.getElementById('c_show_route').value==='1';"
 "c.map_light=document.getElementById('c_map_light').value==='1';"
@@ -764,6 +777,8 @@ static esp_err_t config_get(httpd_req_t *req)
     }
     cJSON_AddBoolToObject(root, "pin_nearest", c->pin_nearest);
     cJSON_AddBoolToObject(root, "view_enabled", c->view_enabled);
+    cJSON_AddBoolToObject(root, "amb_no_labels", c->amb_no_labels);
+    cJSON_AddNumberToObject(root, "view_mask", c->view_mask);
     cJSON_AddNumberToObject(root, "view_az_from", c->view_az_from);
     cJSON_AddNumberToObject(root, "view_az_to", c->view_az_to);
     cJSON_AddNumberToObject(root, "view_min_elev", c->view_min_elev);
@@ -873,6 +888,8 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "fa_limit", c->fa_limit);
     cJSON_AddBoolToObject(root, "pin_nearest", c->pin_nearest);
     cJSON_AddBoolToObject(root, "view_enabled", c->view_enabled);
+    cJSON_AddBoolToObject(root, "amb_no_labels", c->amb_no_labels);
+    cJSON_AddNumberToObject(root, "view_mask", c->view_mask);
     cJSON_AddNumberToObject(root, "view_az_from", c->view_az_from);
     cJSON_AddNumberToObject(root, "view_az_to", c->view_az_to);
     cJSON_AddNumberToObject(root, "view_min_elev", c->view_min_elev);
@@ -1051,6 +1068,13 @@ static esp_err_t config_post(httpd_req_t *req)
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "pin_nearest")))) {
         c->pin_nearest = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "amb_no_labels")))) {
+        c->amb_no_labels = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "view_mask"))) &&
+        j->valuedouble >= 0 && j->valuedouble <= 31) {
+        c->view_mask = (uint8_t)j->valuedouble;
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "view_enabled")))) {
         c->view_enabled = cJSON_IsTrue(j);

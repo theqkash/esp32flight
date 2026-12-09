@@ -117,6 +117,9 @@ static const lang_t k_en = {
     .track_on_lbl = "Track mode",
     .view_lbl = "Window view only",
     .view_from_lbl = "From (\u00b0)", .view_to_lbl = "To (\u00b0)", .view_elev_lbl = "Min. elev.",
+    .amb_lbl_lbl = "Labels on the sky screensaver",
+    .views_lbl = "Views in the header button cycle",
+    .view_names = { "Details", "Route map", "Radar", "Stats", "Retro" },
 };
 
 static const lang_t k_pl = {
@@ -233,6 +236,9 @@ static const lang_t k_pl = {
     .track_on_lbl = "Tryb śledzenia",
     .view_lbl = "Tylko widok z okna",
     .view_from_lbl = "Od (\u00b0)", .view_to_lbl = "Do (\u00b0)", .view_elev_lbl = "Min. wys.",
+    .amb_lbl_lbl = "Etykiety na wygaszaczu z mapą",
+    .views_lbl = "Widoki pod przyciskiem w nagłówku",
+    .view_names = { "Szczegóły", "Mapa trasy", "Radar", "Statystyki", "Retro" },
 };
 
 /* Hungarian (#53). Machine-assisted first pass; native speakers welcome
@@ -351,6 +357,9 @@ static const lang_t k_hu = {
     .track_on_lbl = "Követés mód",
     .view_lbl = "Csak az ablakból látható",
     .view_from_lbl = "Ettől (\u00b0)", .view_to_lbl = "Eddig (\u00b0)", .view_elev_lbl = "Min. mag.",
+    .amb_lbl_lbl = "Feliratok a térképes képernyővédőn",
+    .views_lbl = "Nézetek a fejléc gomb körében",
+    .view_names = { "Részletek", "Útvonal", "Radar", "Statisztika", "Retró" },
 };
 
 const lang_t *L(void)

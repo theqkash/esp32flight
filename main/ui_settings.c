@@ -39,6 +39,7 @@ static lv_obj_t *s_kb;
 static lv_obj_t *s_ta_ssid, *s_ta_pass, *s_ta_city, *s_ta_lat, *s_ta_lon;
 static lv_obj_t *s_ta_track, *s_sw_track;
 static lv_obj_t *s_sw_view, *s_ta_view_from, *s_ta_view_to, *s_ta_view_elev;
+static lv_obj_t *s_sw_amb_nolbl, *s_cb_views[5];
 static lv_obj_t *s_ta_watch, *s_ta_ntfy, *s_ta_mqtt, *s_ta_fa, *s_ta_webhook, *s_ta_ladsb;
 static lv_obj_t *s_ta_webpass;
 static lv_obj_t *s_ta_fltapt, *s_ta_altmin, *s_ta_altmax;
@@ -351,6 +352,16 @@ static void save_cb(lv_event_t *e)
     cfg->rain_overlay = lv_obj_has_state(s_sw_rain, LV_STATE_CHECKED);
     cfg->show_route = lv_obj_has_state(s_sw_route, LV_STATE_CHECKED);
     cfg->view_enabled = lv_obj_has_state(s_sw_view, LV_STATE_CHECKED);
+    cfg->amb_no_labels = !lv_obj_has_state(s_sw_amb_nolbl, LV_STATE_CHECKED);
+    cfg->view_mask = 0;
+    for (int i = 0; i < 5; i++) {
+        if (lv_obj_has_state(s_cb_views[i], LV_STATE_CHECKED)) {
+            cfg->view_mask |= (uint8_t)(1u << i);
+        }
+    }
+    if (cfg->view_mask == 0x1F) {
+        cfg->view_mask = 0;   /* all = default */
+    }
     {
         int v = atoi(lv_textarea_get_text(s_ta_view_from));
         if (v >= 0 && v < 360) cfg->view_az_from = (int16_t)v;
@@ -566,6 +577,27 @@ void ui_settings_show_tab(int idx)
         lv_tabview_set_act(s_tabview, (uint32_t)idx, LV_ANIM_OFF);
     }
 }
+
+/* LVGL's stock symbols page lacks ^ ` | ~, so Wi-Fi passwords with any
+ * of them could not be typed on the device (Discord report). Same page
+ * with the four added; every printable ASCII character is reachable. */
+#define KB_KEY(w) (LV_BTNMATRIX_CTRL_POPOVER | (w))
+static const char *const k_kb_spec[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", LV_SYMBOL_BACKSPACE, "\n",
+    "abc", "+", "&", "/", "*", "=", "%", "!", "?", "#", "<", ">", "^", "~", "\n",
+    "\\", "@", "$", "(", ")", "{", "}", "[", "]", ";", "\"", "'", "`", "|", "\n",
+    LV_SYMBOL_KEYBOARD, LV_SYMBOL_LEFT, " ", LV_SYMBOL_RIGHT, LV_SYMBOL_OK, ""
+};
+static const lv_btnmatrix_ctrl_t k_kb_spec_ctrl[] = {
+    KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1),
+    KB_KEY(1), KB_KEY(1), LV_BTNMATRIX_CTRL_CHECKED | 2,
+    LV_KEYBOARD_CTRL_BTN_FLAGS | 2, KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1),
+    KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1),
+    KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1),
+    KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1),
+    LV_KEYBOARD_CTRL_BTN_FLAGS | 2, LV_BTNMATRIX_CTRL_CHECKED | 2, 6,
+    LV_BTNMATRIX_CTRL_CHECKED | 2, LV_KEYBOARD_CTRL_BTN_FLAGS | 2
+};
 
 void ui_settings_open(void)
 {
@@ -828,20 +860,33 @@ void ui_settings_open(void)
     }
 #endif
 
+    s_sw_amb_nolbl = add_switch(p, L()->amb_lbl_lbl, 0, 700, !cfg->amb_no_labels);
+    add_label(p, L()->views_lbl, 0, 752);
+    for (int i = 0; i < 5; i++) {
+        s_cb_views[i] = lv_checkbox_create(p);
+        lv_checkbox_set_text(s_cb_views[i], L()->view_names[i]);
+        lv_obj_set_style_text_color(s_cb_views[i], COL_TEXT, 0);
+        lv_obj_set_style_text_font(s_cb_views[i], UIFONT(&font_pl_16, &font_pl_10), 0);
+        lv_obj_set_pos(s_cb_views[i], UISX(i * 150), UISY(780));
+        if (cfg->view_mask == 0 || (cfg->view_mask & (1u << i))) {
+            lv_obj_add_state(s_cb_views[i], LV_STATE_CHECKED);
+        }
+    }
+
 #ifdef APKFLIGHT
     /* No web panel and no OTA in the app - updates arrive as a new APK. */
-    int nety = 760;
+    int nety = 856;
 #else
-    add_section(p, L()->sec_webpanel, 760);
-    s_ta_webpass = add_textarea(p, 0, 792, 360, cfg->web_pass, false);
-    add_hint(p, L()->lbl_webpass, 0, 838, 360);
+    add_section(p, L()->sec_webpanel, 856);
+    s_ta_webpass = add_textarea(p, 0, 888, 360, cfg->web_pass, false);
+    add_hint(p, L()->lbl_webpass, 0, 934, 360);
 
-    add_section(p, L()->sec_updates, 872);
-    lv_obj_t *sw_ota = add_switch(p, L()->ota_unlock, 0, 904, cfg->ota_enabled);
+    add_section(p, L()->sec_updates, 968);
+    lv_obj_t *sw_ota = add_switch(p, L()->ota_unlock, 0, 1000, cfg->ota_enabled);
     lv_obj_add_event_cb(sw_ota, ota_unlock_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_t *hint = add_label(p, L()->ota_hint, 0, 950);
+    lv_obj_t *hint = add_label(p, L()->ota_hint, 0, 1046);
     lv_obj_set_style_text_font(hint, UIFONT(&font_pl_14, &font_pl_8), 0);
-    int nety = 998;
+    int nety = 1094;
 #endif
 
     char netbuf[120] = "";
@@ -868,4 +913,5 @@ void ui_settings_open(void)
     lv_obj_align(s_kb, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_add_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(s_kb, kb_event_cb, LV_EVENT_ALL, NULL);
+    lv_keyboard_set_map(s_kb, LV_KEYBOARD_MODE_SPECIAL, k_kb_spec, k_kb_spec_ctrl);
 }
