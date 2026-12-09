@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "airports.h"
+#include "sdkconfig.h"
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -19,9 +20,17 @@ static const char *TAG = "airspace";
 /* OpenAIP removed spatial pos/bbox params from /api/airspaces (WAF returns
  * HTTP 403). Fetch by country with fields=name,type,geometry and filter
  * polygons near home locally. */
+#if CONFIG_IDF_TARGET_ESP32P4 || defined(APKFLIGHT)
 #define PAGE_LIMIT     80
 #define MAX_PAGES      10
 #define BUF_SIZE       (256 * 1024)
+#else
+/* S3 boards: the 7B's PSRAM is tight (#35), so smaller pages in a
+ * 128 KB buffer, with more of them for the same country coverage */
+#define PAGE_LIMIT     40
+#define MAX_PAGES      20
+#define BUF_SIZE       (128 * 1024)
+#endif
 
 static airspace_t *s_asp;     /* PSRAM, MAX_AIRSPACES entries */
 static int s_count;
