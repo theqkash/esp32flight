@@ -122,6 +122,7 @@ static const lang_t k_en = {
     .view_lbl = "Window view only",
     .view_from_lbl = "From (\u00b0)", .view_to_lbl = "To (\u00b0)", .view_elev_lbl = "Min. elev.",
     .amb_lbl_lbl = "Labels on the sky screensaver",
+    .fa_limit_lbl = "Calls/month",
     .views_lbl = "Views in the header button cycle",
     .view_names = { "Details", "Route map", "Radar", "Stats", "Retro" },
 };
@@ -245,6 +246,7 @@ static const lang_t k_pl = {
     .view_lbl = "Tylko widok z okna",
     .view_from_lbl = "Od (\u00b0)", .view_to_lbl = "Do (\u00b0)", .view_elev_lbl = "Min. wys.",
     .amb_lbl_lbl = "Etykiety na wygaszaczu z mapą",
+    .fa_limit_lbl = "Wywołań/mies.",
     .views_lbl = "Widoki pod przyciskiem w nagłówku",
     .view_names = { "Szczegóły", "Mapa trasy", "Radar", "Statystyki", "Retro" },
 };
@@ -371,6 +373,7 @@ static const lang_t k_hu = {
     .view_lbl = "Csak az ablakból látható",
     .view_from_lbl = "Ettől (\u00b0)", .view_to_lbl = "Eddig (\u00b0)", .view_elev_lbl = "Min. mag.",
     .amb_lbl_lbl = "Feliratok a térképes képernyővédőn",
+    .fa_limit_lbl = "Hívás/hó",
     .views_lbl = "Nézetek a fejléc gomb körében",
     .view_names = { "Részletek", "Útvonal", "Radar", "Statisztika", "Retró" },
 };

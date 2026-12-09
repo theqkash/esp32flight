@@ -18,6 +18,7 @@
 #include "lang.h"
 #include "lvgl_port.h"
 #include "settings.h"
+#include "faflight.h"
 #ifndef APKFLIGHT
 #include "waveshare_rgb_lcd_port.h"
 #endif
@@ -37,7 +38,7 @@
 static lv_obj_t *s_overlay;
 static lv_obj_t *s_kb;
 static lv_obj_t *s_ta_ssid, *s_ta_pass, *s_ta_city, *s_ta_lat, *s_ta_lon;
-static lv_obj_t *s_ta_track, *s_sw_track;
+static lv_obj_t *s_ta_track, *s_sw_track, *s_ta_fa_limit;
 static lv_obj_t *s_sw_view, *s_ta_view_from, *s_ta_view_to, *s_ta_view_elev;
 static lv_obj_t *s_sw_amb_nolbl, *s_cb_views[5];
 static lv_obj_t *s_ta_watch, *s_ta_ntfy, *s_ta_mqtt, *s_ta_fa, *s_ta_webhook, *s_ta_ladsb;
@@ -101,7 +102,8 @@ static void ta_focus_cb(lv_event_t *e)
     bool numeric = (ta == s_ta_lat || ta == s_ta_lon || ta == s_ta_amb_idle ||
                     ta == s_ta_night_from || ta == s_ta_night_to ||
                     ta == s_ta_amb_from || ta == s_ta_amb_to ||
-                    ta == s_ta_view_from || ta == s_ta_view_to || ta == s_ta_view_elev);
+                    ta == s_ta_view_from || ta == s_ta_view_to || ta == s_ta_view_elev ||
+                    ta == s_ta_fa_limit);
     lv_keyboard_set_mode(s_kb, numeric ? LV_KEYBOARD_MODE_NUMBER : LV_KEYBOARD_MODE_TEXT_LOWER);
     lv_keyboard_set_textarea(s_kb, ta);
     lv_obj_clear_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
@@ -418,6 +420,12 @@ static void save_cb(lv_event_t *e)
     strlcpy(cfg->ntfy_topic, lv_textarea_get_text(s_ta_ntfy), sizeof(cfg->ntfy_topic));
     strlcpy(cfg->mqtt_uri, lv_textarea_get_text(s_ta_mqtt), sizeof(cfg->mqtt_uri));
     strlcpy(cfg->fa_key, lv_textarea_get_text(s_ta_fa), sizeof(cfg->fa_key));
+    {
+        int lim = atoi(lv_textarea_get_text(s_ta_fa_limit));
+        if (lim >= 10 && lim <= 20000) {
+            cfg->fa_limit = (uint16_t)lim;
+        }
+    }
     strlcpy(cfg->webhook_url, lv_textarea_get_text(s_ta_webhook), sizeof(cfg->webhook_url));
     strlcpy(cfg->local_adsb, lv_textarea_get_text(s_ta_ladsb), sizeof(cfg->local_adsb));
     cfg->local_adsb_use = lv_obj_has_state(s_sw_ladsb, LV_STATE_CHECKED);
@@ -813,7 +821,11 @@ void ui_settings_open(void)
     add_section(p, L()->sec_datasrc, 154);
     s_sw_ladsb = add_switch(p, L()->ladsb_use_lbl, 380, 148, cfg->local_adsb_use);
     add_label(p, L()->lbl_fa, 0, 186);
-    s_ta_fa = add_textarea(p, 0, 210, 360, cfg->fa_key, false);
+    s_ta_fa = add_textarea(p, 0, 210, 250, cfg->fa_key, false);
+    /* monthly AeroAPI budget (#37), next to the key it limits */
+    add_label(p, L()->fa_limit_lbl, 260, 186);
+    snprintf(buf, sizeof(buf), "%d", cfg->fa_limit > 0 ? cfg->fa_limit : FA_DEFAULT_MONTHLY);
+    s_ta_fa_limit = add_textarea(p, 260, 210, 100, buf, false);
     add_hint(p, L()->hint_fa, 0, 256, 360);
     add_label(p, L()->lbl_ladsb, 380, 186);
     s_ta_ladsb = add_textarea(p, 380, 210, 360, cfg->local_adsb, false);

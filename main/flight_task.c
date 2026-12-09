@@ -578,6 +578,65 @@ static void publish_web_state(const aircraft_list_t *list, const weather_t *wx,
     }
 }
 
+/* Track mode events: a push (ntfy/webhook) and an on-screen note when the
+ * tracked flight takes off and when it lands, so nobody has to watch the
+ * screen to know the family is down. Take-off is only announced when the
+ * flight was first seen on the ground or not at all (no false "took off"
+ * when tracking starts mid-flight). Landing: seen on the ground after
+ * being airborne, or lost from coverage while low (under 2500 ft), which
+ * is how most arrivals end on ADS-B. */
+static void track_events(const char *id, const aircraft_t *ac)
+{
+    static char s_id[12];
+    static bool s_airborne;       /* seen in the air since tracking began */
+    static bool s_grounded_first; /* first looks: on the ground / not found */
+    static bool s_checked;
+    static bool s_landed;
+    static int  s_last_alt;
+    if (strcmp(s_id, id) != 0) {
+        strlcpy(s_id, id, sizeof(s_id));
+        s_airborne = s_grounded_first = s_checked = s_landed = false;
+        s_last_alt = 0;
+    }
+    bool in_air = ac != NULL && !ac->on_ground && ac->alt_baro_ft > 0;
+    char title[64], msg[160];
+    if (!s_checked) {
+        s_checked = true;
+        s_grounded_first = !in_air;
+    }
+    if (in_air) {
+        if (!s_airborne && s_grounded_first) {
+            snprintf(title, sizeof(title), "esp32flight: %s took off", id);
+            const route_info_t *rt = routes_get_cached(ac->callsign);
+            if (rt != NULL && rt->valid && rt->destination.city[0]) {
+                snprintf(msg, sizeof(msg), "%s is in the air, heading for %s (%s).", id,
+                         rt->destination.city,
+                         rt->destination.iata[0] ? rt->destination.iata : rt->destination.icao);
+            } else {
+                snprintf(msg, sizeof(msg), "%s is in the air.", id);
+            }
+            notify_send(title, msg);
+            ui_toast(msg);
+        }
+        s_airborne = true;
+        s_landed = false;
+        s_last_alt = ac->alt_baro_ft;
+        return;
+    }
+    bool landed = s_airborne && !s_landed &&
+                  ((ac != NULL && ac->on_ground) || (ac == NULL && s_last_alt < 2500));
+    if (landed) {
+        s_landed = true;
+        s_airborne = false;
+        s_grounded_first = true;   /* a next leg's take-off counts again */
+        snprintf(title, sizeof(title), "esp32flight: %s landed", id);
+        snprintf(msg, sizeof(msg), ac != NULL ? "%s has landed." :
+                 "%s has landed (lost from coverage on final approach).", id);
+        notify_send(title, msg);
+        ui_toast(msg);
+    }
+}
+
 static void flight_task(void *arg)
 {
     if (settings_get()->wifi_ssid[0]) {
@@ -725,6 +784,7 @@ static void flight_task(void *arg)
                     } else {
                         s_track_next_ms = tick_ms + 60000;
                     }
+                    track_events(tc->track_id, s_track_found ? &tac : NULL);
                 }
                 tracking = s_track_found;
             } else {
