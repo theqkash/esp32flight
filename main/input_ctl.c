@@ -179,6 +179,11 @@ static bool alt_action(const char *a)
     return true;
 }
 
+static void ui_action_async(void *arg)
+{
+    ui_input_action((const char *)arg);   /* LVGL task, lock already held */
+}
+
 bool input_ctl_dispatch(const char *action)
 {
     if (action == NULL || action[0] == '\0') {
@@ -192,9 +197,13 @@ bool input_ctl_dispatch(const char *action)
                                   "screen_toggle" };
     for (size_t i = 0; i < sizeof(k_ui) / sizeof(k_ui[0]); i++) {
         if (strcmp(action, k_ui[i]) == 0) {
+            /* Run it in the LVGL task, not here: a view switch renders the
+             * new view, and the input poller's 3 KB stack (or an httpd
+             * worker's) overflowed on the map view (#70). The table entry
+             * is static, so it can travel as the callback argument. */
             bool ok = false;
             if (lvgl_port_lock(500 / portTICK_PERIOD_MS)) {
-                ok = ui_input_action(action);
+                ok = lv_async_call(ui_action_async, (void *)k_ui[i]) == LV_RES_OK;
                 lvgl_port_unlock();
             }
             return ok;
