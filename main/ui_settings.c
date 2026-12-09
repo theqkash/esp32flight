@@ -930,14 +930,14 @@ void ui_settings_open(void)
     }
 #endif
 
-    s_sw_amb_nolbl = add_switch(p, L()->amb_lbl_lbl, 0, 804, !cfg->amb_no_labels);
-    add_label(p, L()->views_lbl, 0, 856);
+    s_sw_amb_nolbl = add_switch(p, L()->amb_lbl_lbl, 0, 872, !cfg->amb_no_labels);
+    add_label(p, L()->views_lbl, 0, 924);
     for (int i = 0; i < 5; i++) {
         s_cb_views[i] = lv_checkbox_create(p);
         lv_checkbox_set_text(s_cb_views[i], L()->view_names[i]);
         lv_obj_set_style_text_color(s_cb_views[i], COL_TEXT, 0);
         lv_obj_set_style_text_font(s_cb_views[i], UIFONT(&font_pl_16, &font_pl_10), 0);
-        lv_obj_set_pos(s_cb_views[i], UISX(i * 150), UISY(884));
+        lv_obj_set_pos(s_cb_views[i], UISX(i * 150), UISY(952));
         if (cfg->view_mask == 0 || (cfg->view_mask & (1u << i))) {
             lv_obj_add_state(s_cb_views[i], LV_STATE_CHECKED);
         }
@@ -945,18 +945,18 @@ void ui_settings_open(void)
 
 #ifdef APKFLIGHT
     /* No web panel and no OTA in the app - updates arrive as a new APK. */
-    int nety = 960;
+    int nety = 1028;
 #else
-    add_section(p, L()->sec_webpanel, 960);
-    s_ta_webpass = add_textarea(p, 0, 992, 360, cfg->web_pass, false);
-    add_hint(p, L()->lbl_webpass, 0, 1038, 360);
+    add_section(p, L()->sec_webpanel, 1028);
+    s_ta_webpass = add_textarea(p, 0, 1060, 360, cfg->web_pass, false);
+    add_hint(p, L()->lbl_webpass, 0, 1106, 360);
 
-    add_section(p, L()->sec_updates, 1072);
-    lv_obj_t *sw_ota = add_switch(p, L()->ota_unlock, 0, 1104, cfg->ota_enabled);
+    add_section(p, L()->sec_updates, 1140);
+    lv_obj_t *sw_ota = add_switch(p, L()->ota_unlock, 0, 1172, cfg->ota_enabled);
     lv_obj_add_event_cb(sw_ota, ota_unlock_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_t *hint = add_label(p, L()->ota_hint, 0, 1150);
+    lv_obj_t *hint = add_label(p, L()->ota_hint, 0, 1218);
     lv_obj_set_style_text_font(hint, UIFONT(&font_pl_14, &font_pl_8), 0);
-    int nety = 1198;
+    int nety = 1266;
 #endif
 
     char netbuf[120] = "";
