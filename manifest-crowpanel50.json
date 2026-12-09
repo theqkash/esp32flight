@@ -1,25 +1,25 @@
 {
   "name": "esp32flight",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "new_install_prompt_erase": true,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "parts": [
         {
-          "path": "firmware/0.4.7f/crowpanel50/bootloader.bin",
+          "path": "firmware/0.4.8/crowpanel50/bootloader.bin",
           "offset": 0
         },
         {
-          "path": "firmware/0.4.7f/crowpanel50/partition-table.bin",
+          "path": "firmware/0.4.8/crowpanel50/partition-table.bin",
           "offset": 32768
         },
         {
-          "path": "firmware/0.4.7f/crowpanel50/esp32flight.bin",
+          "path": "firmware/0.4.8/crowpanel50/esp32flight.bin",
           "offset": 65536
         },
         {
-          "path": "firmware/0.4.7f/crowpanel50/assets.bin",
+          "path": "firmware/0.4.8/crowpanel50/assets.bin",
           "offset": 2424832
         }
       ]

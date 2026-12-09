@@ -157,10 +157,10 @@ footer a:hover{color:var(--accent)}
 </div>
 
 <div class="relband"><div class="wrap">
-  <span class="tag">NEW &middot; 0.4.7</span>
-  <span>Track a flight anywhere, FlightAware under a monthly budget, local receiver plus internet,
-  Hungarian, a new web panel and a long list of fixes from your reports.</span>
-  <a href="https://github.com/theqkash/esp32flight/releases/tag/v0.4.7">Release notes &rarr;</a>
+  <span class="tag">NEW &middot; 0.4.8</span>
+  <span>Window view filter, full aircraft model names, airspace zones working again, the Elecrow
+  10.1&Prime; on the flasher and fixes for the 7B, physical buttons and the keyboard.</span>
+  <a href="https://github.com/theqkash/esp32flight/releases/tag/v0.4.8">Release notes &rarr;</a>
 </div></div>
 
 <div class="strip"><div class="wrap">
@@ -221,12 +221,13 @@ footer a:hover{color:var(--accent)}
     <tr><td>M5Stack Tab5</td><td>5&Prime; 1280&times;720</td><td>about $60</td><td>ESP32-P4, portable with a battery; all three panel generations</td></tr>
     <tr><td>Elecrow CrowPanel Advance 7.0 (V1.2+)</td><td>7&Prime; 800&times;480</td><td>about $35</td><td>the newer Advance series, real backlight dimming</td></tr>
     <tr><td>Guition JC8012P4A1</td><td>10.1&Prime; 800&times;1280</td><td>about $40</td><td>ESP32-P4, the biggest screen of the fleet</td></tr>
+    <tr><td>Elecrow CrowPanel Advanced 10.1 ESP32-P4</td><td>10.1&Prime; 1024&times;600</td><td>see Elecrow</td><td>ESP32-P4, real backlight dimming, confirmed by its first owner</td></tr>
   </table>
   <p class="note">Not sure about your flash size? Check the metal module: N16R8 = 16 MB, N8R8 = 8 MB,
   N4R8 = 4 MB. Unbranded 7&Prime; board? See the identification hint under the flash buttons.
   An old Android tablet (5.0+) works too - same firmware core, packaged as an APK.
   New boards hatch on the <a href="beta.html">test builds page</a> - right now that is where the
-  CrowPanel Advance 7.0, the 10.1&Prime; JC8012P4A1 and the Panda Touch live until the next release.</p>
+  panel V2 build of the 10.1&Prime; JC8012P4A1 waits for its first owner.</p>
 </div></section>
 
 <section id="install"><div class="wrap">
@@ -293,6 +294,10 @@ footer a:hover{color:var(--accent)}
       <esp-web-install-button manifest="manifest-jc10.json"></esp-web-install-button>
       <span class="dim">Guition JC8012P4A1 10.1&Prime; (panel revision V1; V2 lives on the <a href="beta.html">test page</a>)</span>
     </div>
+    <div class="btnrow">
+      <esp-web-install-button manifest="manifest-elecrow10.json"></esp-web-install-button>
+      <span class="dim">Elecrow CrowPanel Advanced 10.1&Prime; ESP32-P4 (board revisions V1.1 and V1.2)</span>
+    </div>
     <p class="dim" style="margin-top:10px"><b>Unbranded 7&Prime; board and not sure which of the two
     it is?</b> Sellers ship both designs under identical listings. Read the metal ESP32 module on
     the PCB: <code>N16R8</code> = the Sunton build, <code>N4R8</code> = the CrowPanel 7.0 build.
@@ -300,7 +305,7 @@ footer a:hover{color:var(--accent)}
     breaks - the screen just stays black; flash the other one.</p>
     <p class="dim" style="margin-top:14px"><b>Updating?</b> Leave <i>Erase device</i> unchecked and your
     Wi-Fi and settings survive. Check it only for a first install.</p>
-    <p class="dim" style="margin-top:6px">Android instead? Grab <code>esp32flight-v0.4.7.apk</code> from the
+    <p class="dim" style="margin-top:6px">Android instead? Grab <code>esp32flight-v0.4.8.apk</code> from the
     <a href="https://github.com/theqkash/esp32flight/releases/latest">latest release</a>. After the first
     flash, updates go over the air from the device's web panel.</p>
   </div>
