@@ -690,6 +690,45 @@ static void track_events(const char *id, const aircraft_t *ac)
     }
 }
 
+static volatile double s_x_lat, s_x_lon;
+
+static void extras_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        double lat = s_x_lat, lon = s_x_lon;
+        int64_t t0 = esp_timer_get_time();
+        extras_poll(lat, lon);
+        sky_poll(lat, lon);
+        ships_poll(lat, lon);
+        airspace_poll(lat, lon);
+        int64_t ms = (esp_timer_get_time() - t0) / 1000;
+        if (ms > 10000) {
+            ESP_LOGI(TAG, "extras cycle took %d ms", (int)ms);
+        }
+        vTaskDelay(pdMS_TO_TICKS(CONFIG_CANFLIGHT_POLL_SECONDS * 1000));
+    }
+}
+
+static void extras_task_start(void)
+{
+    static bool started;
+    if (started) {
+        return;
+    }
+    /* stack in PSRAM: internal RAM is scarce, and these modules never
+     * write to flash (the airspace store runs in its own task) */
+#ifdef APKFLIGHT
+    started = xTaskCreate(extras_task, "extras", 10240, NULL, 3, NULL) == pdPASS;
+#else
+    started = xTaskCreatePinnedToCoreWithCaps(extras_task, "extras", 10240, NULL, 3, NULL,
+                                              0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
+#endif
+    if (!started) {
+        ESP_LOGE(TAG, "extras task create failed");
+    }
+}
+
 static void flight_task(void *arg)
 {
     if (settings_get()->wifi_ssid[0]) {
@@ -742,6 +781,7 @@ static void flight_task(void *arg)
         ui_set_home(lat, lon);
         lvgl_port_unlock();
     }
+    airspace_preload(lat, lon);   /* stored outlines show at once */
 
     static char metar_station[5];
     airports_nearest(lat, lon, metar_station);
@@ -1178,10 +1218,12 @@ static void flight_task(void *arg)
             last_weather_ms = wx_fetched ? now_ms : now_ms - 13 * 60 * 1000;
         }
         if (primed) {
-            extras_poll(lat, lon);
-            sky_poll(lat, lon);
-            ships_poll(lat, lon);
-            airspace_poll(lat, lon);
+            /* the optional layers run in their own task: their first
+             * fetches (ISS elements, sondes, satellites) took 90 s on an
+             * S3 and the planes stood still meanwhile */
+            s_x_lat = lat;
+            s_x_lon = lon;
+            extras_task_start();
         }
 
         vTaskDelay(pdMS_TO_TICKS(CONFIG_CANFLIGHT_POLL_SECONDS * 1000));

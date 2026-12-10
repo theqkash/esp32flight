@@ -24,6 +24,9 @@ typedef struct {
     float    lon[MAX_ASP_POINTS];
 } airspace_t;
 
+/* Show the stored outlines right after start, before the first poll. */
+void airspace_preload(double home_lat, double home_lon);
+
 /* Fetch when enabled, keyed and due (moved / never fetched). Rate-limited. */
 void airspace_poll(double home_lat, double home_lon);
 

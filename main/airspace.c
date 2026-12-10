@@ -883,6 +883,32 @@ static void cache_load(const char *key, double lat, double lon, double max_km)
 
 static void fetch_task(void *arg);
 
+static bool asp_store(void)
+{
+    if (s_asp == NULL) {
+        s_asp = heap_caps_calloc(MAX_AIRSPACES, sizeof(airspace_t),
+                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    return s_asp != NULL;
+}
+
+static double reach_km(const settings_t *cfg)
+{
+    double max_km = (double)cfg->radius_nm * 1.852 * 1.5;
+    return max_km < 80.0 ? 80.0 : max_km > 250.0 ? 250.0 : max_km;
+}
+
+void airspace_preload(double home_lat, double home_lon)
+{
+    const settings_t *cfg = settings_get();
+    if (!cfg->airspace_enabled || cfg->openaip_key[0] == '\0' || s_cache_tried ||
+        !asp_store()) {
+        return;
+    }
+    s_cache_tried = true;
+    cache_load(cfg->openaip_key, home_lat, home_lon, reach_km(cfg));
+}
+
 void airspace_poll(double home_lat, double home_lon)
 {
     const settings_t *cfg = settings_get();
@@ -892,19 +918,9 @@ void airspace_poll(double home_lat, double home_lon)
         s_cache_tried = false;
         return;
     }
-    double max_km = (double)cfg->radius_nm * 1.852 * 1.5;
-    if (max_km < 80.0) {
-        max_km = 80.0;
-    }
-    if (max_km > 250.0) {
-        max_km = 250.0;
-    }
-    if (s_asp == NULL) {
-        s_asp = heap_caps_calloc(MAX_AIRSPACES, sizeof(airspace_t),
-                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (s_asp == NULL) {
-            return;
-        }
+    double max_km = reach_km(cfg);
+    if (!asp_store()) {
+        return;
     }
     if (!s_cache_tried) {
         s_cache_tried = true;

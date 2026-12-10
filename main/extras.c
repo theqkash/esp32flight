@@ -117,13 +117,24 @@ static void fetch_iss(double home_lat, double home_lon)
         unlock();
         return;
     }
+    /* the fallback host is often down: after a miss leave it alone for
+     * 30 min instead of waiting out its connect timeout every cycle */
+    static int64_t fb_off_until;
+    int64_t now_us = esp_timer_get_time();
+    if (now_us < fb_off_until) {
+        return;
+    }
     char *buf = malloc(1024);
     if (buf == NULL) {
         return;
     }
     iss_state_t st = { 0 };
-    if (http_get_to_buffer_t("https://api.wheretheiss.at/v1/satellites/25544",
-                           buf, 1024, NULL, 5000) == ESP_OK) {
+    esp_err_t fb = http_get_to_buffer_t("https://api.wheretheiss.at/v1/satellites/25544",
+                                        buf, 1024, NULL, 5000);
+    if (fb != ESP_OK) {
+        fb_off_until = now_us + 30LL * 60 * 1000 * 1000;
+    }
+    if (fb == ESP_OK) {
         cJSON *root = cJSON_Parse(buf);
         const cJSON *la = cJSON_GetObjectItem(root, "latitude");
         const cJSON *lo = cJSON_GetObjectItem(root, "longitude");
