@@ -52,6 +52,7 @@ No board at hand? The same radar also ships as an [Android app](#android-app).
 - Spotter line: which way to look (compass + elevation) and a flyover prediction ("passes you in ~3 min at 1.2 km")
 - Five views: list + details, ambient auto-cycling mode, radar on a real map of your area with runway strips of nearby airports, session stats (hourly chart, top airlines, daily records, METAR raw or decoded), retro CRT radar
 - Optional extra objects on the radar: the ISS when it crosses your area, weather balloons from the SondeHub network, AIS ships (own free key) with a full detail card (type, destination, speed), and airspace outlines (CTR/TMA/danger, own free openAIP key)
+- Satellites you can see after dusk, computed on the device (SGP4) from CelesTrak data, with a push before high ISS, Tiangong and Hubble passes; aurora alerts from the NOAA K index for your latitude; winds aloft at cruise level on the stats view
 - List content toggle when ships are on: planes only, ships only or everything; tap any plane or ship on the map for details
 - Aviation or metric units (ft/kt or m and km/h), one switch
 - Full-screen route map with the great-circle track, swipe pan and zoom, flight trails
@@ -180,13 +181,15 @@ With a panel password set, every endpoint requires Basic Auth: `curl -u admin:PA
 
 | What | Source |
 |---|---|
-| Aircraft positions (ADS-B) | [adsb.lol](https://adsb.lol) and [adsb.fi](https://adsb.fi) (personal, non-commercial use) merged; [airplanes.live](https://airplanes.live) closed its public API in 2026 and is only tried occasionally |
+| Aircraft positions (ADS-B) | [adsb.lol](https://adsb.lol) and [adsb.fi](https://adsb.fi) (personal, non-commercial use) merged; [airplanes.live](https://airplanes.live) closed its public API in 2026 and joins only with a feeder's key |
 | Routes + airlines | [adsbdb.com](https://www.adsbdb.com), [adsb.lol routeset](https://api.adsb.lol/docs), [hexdb.io](https://hexdb.io) |
 | Map tiles | [OpenStreetMap](https://www.openstreetmap.org/copyright) standard tiles ((c) OpenStreetMap contributors); the dark style is applied on-device |
 | Precipitation radar (optional overlay) | [RainViewer](https://www.rainviewer.com/api.html) |
 | Geocoding, weather, timezones | [Open-Meteo](https://open-meteo.com) |
 | METAR + TAF | [aviationweather.gov](https://aviationweather.gov) (NOAA) |
 | ISS position | [wheretheiss.at](https://wheretheiss.at) |
+| Satellite orbits (optional) | [CelesTrak](https://celestrak.org) GP data, propagated on the device |
+| K index (optional aurora alerts) | [NOAA SWPC](https://www.swpc.noaa.gov) |
 | Radiosondes | [SondeHub](https://sondehub.org) community network |
 | Ships (AIS, optional, own free key) | [aisstream.io](https://aisstream.io) |
 | Airspace outlines (optional, own free key) | [openAIP](https://www.openaip.net) |
