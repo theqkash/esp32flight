@@ -6,7 +6,9 @@
 #include <string.h>
 #include <time.h>
 #include "cJSON.h"
+#ifndef APKFLIGHT
 #include "esp_attr.h"
+#endif
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
