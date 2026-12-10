@@ -3324,14 +3324,30 @@ static void render_radar_extras(bool map_mode, int radius_nm)
 
     /* naked-eye satellites up right now (dark sky, sunlit, above 10 deg) */
     sky_state_t sky;
-    if (sky_get(&sky) && sky.sats_on && sky.n_vis > 0) {
-        if (sky.n_vis > 1) {
-            lv_label_set_text_fmt(s_x_sat_status, "%s %d\xC2\xB0 %s  +%d %s", sky.vis[0].name,
-                                  (int)sky.vis[0].el, lang_compass((int)sky.vis[0].az),
-                                  sky.n_vis - 1, L()->sat_more);
+    int top = 0, n_vis = 0;
+    if (sky_get(&sky) && sky.sats_on) {
+        n_vis = sky.n_vis;
+        /* the ISS layer already shows the station: do not name it twice */
+        if ((iss_shown || iss_status) && n_vis > 0 && strcmp(sky.vis[0].name, "ISS") == 0) {
+            top = 1;
+            n_vis--;
+        } else if ((iss_shown || iss_status) && n_vis > 0) {
+            for (int i = 1; i < SKY_MAX_VIS && sky.vis[i].name[0]; i++) {
+                if (strcmp(sky.vis[i].name, "ISS") == 0) {
+                    n_vis--;
+                    break;
+                }
+            }
+        }
+    }
+    if (n_vis > 0 && top < SKY_MAX_VIS && sky.vis[top].name[0]) {
+        if (n_vis > 1) {
+            lv_label_set_text_fmt(s_x_sat_status, "%s %d\xC2\xB0 %s  +%d %s", sky.vis[top].name,
+                                  (int)sky.vis[top].el, lang_compass((int)sky.vis[top].az),
+                                  n_vis - 1, L()->sat_more);
         } else {
-            lv_label_set_text_fmt(s_x_sat_status, "%s %d\xC2\xB0 %s", sky.vis[0].name,
-                                  (int)sky.vis[0].el, lang_compass((int)sky.vis[0].az));
+            lv_label_set_text_fmt(s_x_sat_status, "%s %d\xC2\xB0 %s", sky.vis[top].name,
+                                  (int)sky.vis[top].el, lang_compass((int)sky.vis[top].az));
         }
         lv_obj_align(s_x_sat_status, LV_ALIGN_TOP_RIGHT, -UISX(8),
                      iss_status ? UISY(28) : UISY(6));
