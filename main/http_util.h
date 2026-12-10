@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include "esp_err.h"
 
@@ -15,6 +16,13 @@ esp_err_t http_get_to_buffer_t(const char *url, char *buf, size_t buf_size, size
 /* Same, with one extra request header (e.g. an API key). */
 esp_err_t http_get_to_buffer_hdr(const char *url, char *buf, size_t buf_size, size_t *out_len,
                                  const char *hdr_key, const char *hdr_val);
+
+/* Streaming GET for bodies too big to hold: cb gets the body in chunks as
+ * they arrive and returns false to stop early (still ESP_OK). One optional
+ * request header (API key). */
+typedef bool (*http_chunk_cb_t)(const char *data, size_t len, void *ctx);
+esp_err_t http_get_stream(const char *url, const char *hdr_key, const char *hdr_val,
+                          http_chunk_cb_t cb, void *ctx, int timeout_ms);
 
 /* POST a JSON body and read the response into buf (NUL-terminated). */
 esp_err_t http_post_to_buffer(const char *url, const char *body,

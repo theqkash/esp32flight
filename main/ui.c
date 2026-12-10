@@ -3103,7 +3103,8 @@ static lv_color_t airspace_color(int type)
 {
     switch (type) {
     case 4: case 36:          return lv_color_hex(0xe06666);  /* CTR/MCTR */
-    case 7: case 26: case 13: return lv_color_hex(0x6fa8dc);  /* TMA/CTA/ATZ */
+    case 7: case 26: case 13: case 14:
+        return lv_color_hex(0x6fa8dc);                        /* TMA/CTA/ATZ/MATZ */
     default:                  return lv_color_hex(0xe6b34d);  /* R/D/P/TRA */
     }
 }
@@ -3119,6 +3120,8 @@ static void render_airspaces(bool map_mode)
             return;
         }
     }
+    uint32_t labelled[MAX_AIRSPACES];   /* one label per airspace, not per piece */
+    int n_labelled = 0;
     for (int i = 0; i < MAX_AIRSPACES; i++) {
         bool show = i < n;
         const airspace_t *a = show ? airspace_get(i) : NULL;
@@ -3158,13 +3161,19 @@ static void render_airspaces(bool map_mode)
             }
             m++;
         }
-        /* close the ring */
-        s_x_asp_pts[i][m] = s_x_asp_pts[i][0];
-        m++;
+        if (a->closed) {
+            s_x_asp_pts[i][m] = s_x_asp_pts[i][0];
+            m++;
+        }
         lv_line_set_points(s_x_asp_line[i], s_x_asp_pts[i], m);
         lv_obj_clear_flag(s_x_asp_line[i], LV_OBJ_FLAG_HIDDEN);
-        if (lx >= 0 && lx <= RADAR_W - 40 && ly >= 8 && ly <= RADAR_H - 20) {
-            lv_label_set_text(s_x_asp_lbl[i], airspace_type_str(a->type));
+        bool seen = false;
+        for (int k = 0; k < n_labelled; k++) {
+            seen |= labelled[k] == a->id;
+        }
+        if (!seen && lx >= 0 && lx <= RADAR_W - 40 && ly >= 8 && ly <= RADAR_H - 20) {
+            labelled[n_labelled++] = a->id;
+            lv_label_set_text(s_x_asp_lbl[i], a->tag);
             lv_obj_set_pos(s_x_asp_lbl[i], lx + UISX(3), ly - UISY(16));
             lv_obj_clear_flag(s_x_asp_lbl[i], LV_OBJ_FLAG_HIDDEN);
         } else {

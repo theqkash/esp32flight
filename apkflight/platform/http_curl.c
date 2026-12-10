@@ -96,6 +96,60 @@ static esp_err_t finish(CURL *c, struct curl_slist *hdrs, sink_t *sink,
     return ESP_OK;
 }
 
+typedef struct {
+    http_chunk_cb_t cb;
+    void           *ctx;
+    bool            stopped;
+} stream_t;
+
+static size_t stream_cb(char *data, size_t size, size_t nmemb, void *user)
+{
+    stream_t *s = user;
+    size_t n = size * nmemb;
+    if (!s->cb(data, n, s->ctx)) {
+        s->stopped = true;
+        return 0;   /* makes curl abort the transfer */
+    }
+    return n;
+}
+
+esp_err_t http_get_stream(const char *url, const char *hdr_key, const char *hdr_val,
+                          http_chunk_cb_t cb, void *ctx, int timeout_ms)
+{
+    stream_t st = { .cb = cb, .ctx = ctx };
+    CURL *c = mk_handle(url, NULL);
+    if (c == NULL) {
+        return ESP_FAIL;
+    }
+    curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)(timeout_ms > 0 ? timeout_ms : 12000));
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, stream_cb);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, &st);
+    struct curl_slist *hdrs = NULL;
+    if (hdr_key != NULL && hdr_val != NULL) {
+        char line[256];
+        snprintf(line, sizeof(line), "%s: %s", hdr_key, hdr_val);
+        hdrs = curl_slist_append(NULL, line);
+        curl_easy_setopt(c, CURLOPT_HTTPHEADER, hdrs);
+    }
+    CURLcode rc = curl_easy_perform(c);
+    long status = 0;
+    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
+    curl_easy_cleanup(c);
+    curl_slist_free_all(hdrs);
+    if (st.stopped) {
+        return ESP_OK;   /* we cut it off (over HTTP/2 that reads as a recv error) */
+    }
+    if (rc != CURLE_OK) {
+        ESP_LOGW(TAG, "%s failed: %s", url, curl_easy_strerror(rc));
+        return ESP_FAIL;
+    }
+    if (status < 200 || status >= 300) {
+        ESP_LOGW(TAG, "%s -> HTTP %ld", url, status);
+        return ESP_ERR_HTTP_BASE + (int)status;
+    }
+    return ESP_OK;
+}
+
 esp_err_t http_get_to_buffer_t(const char *url, char *buf, size_t buf_size,
                                size_t *out_len, int timeout_ms)
 {
