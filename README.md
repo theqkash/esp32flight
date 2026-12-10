@@ -187,7 +187,7 @@ With a panel password set, every endpoint requires Basic Auth: `curl -u admin:PA
 | Precipitation radar (optional overlay) | [RainViewer](https://www.rainviewer.com/api.html) |
 | Geocoding, weather, timezones | [Open-Meteo](https://open-meteo.com) |
 | METAR + TAF | [aviationweather.gov](https://aviationweather.gov) (NOAA) |
-| ISS position | [wheretheiss.at](https://wheretheiss.at) |
+| ISS position | computed on the device from [CelesTrak](https://celestrak.org) elements, [wheretheiss.at](https://wheretheiss.at) as fallback |
 | Satellite orbits (optional) | [CelesTrak](https://celestrak.org) GP data, propagated on the device |
 | K index (optional aurora alerts) | [NOAA SWPC](https://www.swpc.noaa.gov) |
 | Radiosondes | [SondeHub](https://sondehub.org) community network |
