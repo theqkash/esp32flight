@@ -120,6 +120,26 @@ static double jnum(const cJSON *o, const char *k)
     return cJSON_IsNumber(j) ? j->valuedouble : NAN;
 }
 
+bool sky_omm_init(const void *omm_json, sgp4_sat_t *out, char *name, size_t name_n)
+{
+    const cJSON *o = omm_json;
+    const cJSON *jn = cJSON_GetObjectItem(o, "OBJECT_NAME");
+    const cJSON *je = cJSON_GetObjectItem(o, "EPOCH");
+    double ep;
+    if (!cJSON_IsString(jn) || !cJSON_IsString(je) || !parse_epoch(je->valuestring, &ep)) {
+        return false;
+    }
+    if (!sgp4_init(out, ep, jnum(o, "MEAN_MOTION"), jnum(o, "ECCENTRICITY"),
+                   jnum(o, "INCLINATION"), jnum(o, "RA_OF_ASC_NODE"),
+                   jnum(o, "ARG_OF_PERICENTER"), jnum(o, "MEAN_ANOMALY"), jnum(o, "BSTAR"))) {
+        return false;
+    }
+    if (name != NULL) {
+        strlcpy(name, jn->valuestring, name_n);
+    }
+    return true;
+}
+
 static void load_elements(int64_t now)
 {
     char *buf = heap_caps_malloc(SAT_BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -153,20 +173,10 @@ static void load_elements(int64_t now)
         if (n >= SAT_MAX) {
             break;
         }
-        const cJSON *jn = cJSON_GetObjectItem(o, "OBJECT_NAME");
-        const cJSON *je = cJSON_GetObjectItem(o, "EPOCH");
-        double ep;
-        if (!cJSON_IsString(jn) || !cJSON_IsString(je) || !parse_epoch(je->valuestring, &ep)) {
-            continue;
-        }
         sat_t *s = &s_sats[n];
-        if (!sgp4_init(&s->el, ep, jnum(o, "MEAN_MOTION"), jnum(o, "ECCENTRICITY"),
-                       jnum(o, "INCLINATION"), jnum(o, "RA_OF_ASC_NODE"),
-                       jnum(o, "ARG_OF_PERICENTER"), jnum(o, "MEAN_ANOMALY"),
-                       jnum(o, "BSTAR"))) {
+        if (!sky_omm_init(o, &s->el, s->name, sizeof(s->name))) {
             continue;
         }
-        strlcpy(s->name, jn->valuestring, sizeof(s->name));
         s->bright = strncmp(s->name, "ISS", 3) == 0 || strncmp(s->name, "CSS", 3) == 0 ||
                     strcmp(s->name, "HST") == 0;
         n++;

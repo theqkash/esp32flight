@@ -12,6 +12,9 @@
 #include "geo_math.h"
 #include "http_util.h"
 #include "settings.h"
+#include "sgp4.h"
+#include "sky.h"
+#include <time.h>
 
 static const char *TAG = "extras";
 
@@ -49,8 +52,71 @@ static float sat_elevation_deg(float dist_km, float alt_km)
     return (float)(e * 180.0 / M_PI);
 }
 
+/* The ISS is computed on the device from CelesTrak mean elements (SGP4),
+ * refreshed twice a day; wheretheiss.at, which went silent in late 2026,
+ * is only the fallback while no elements are loaded. */
+static sgp4_sat_t s_iss_el;
+static bool s_iss_el_ok;
+static int64_t s_iss_el_next;   /* unix */
+
+static void iss_elements_refresh(int64_t now)
+{
+    char *buf = malloc(2048);
+    if (buf == NULL) {
+        return;
+    }
+    bool ok = false;
+    if (http_get_to_buffer_t("https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=json",
+                             buf, 2048, NULL, 8000) == ESP_OK) {
+        cJSON *root = cJSON_Parse(buf);
+        const cJSON *o = cJSON_IsArray(root) ? cJSON_GetArrayItem(root, 0) : NULL;
+        sgp4_sat_t el;
+        if (o != NULL && sky_omm_init(o, &el, NULL, 0)) {
+            s_iss_el = el;
+            s_iss_el_ok = true;
+            ok = true;
+        }
+        cJSON_Delete(root);
+    }
+    free(buf);
+    s_iss_el_next = now + (ok ? 12 * 3600 : 30 * 60);
+    ESP_LOGI(TAG, "ISS elements %s", ok ? "loaded" : "unavailable, retry in 30 min");
+}
+
+static bool iss_from_elements(double home_lat, double home_lon, iss_state_t *st)
+{
+    time_t now = time(NULL);
+    if (now < 1600000000) {
+        return false;
+    }
+    if (now >= s_iss_el_next) {
+        iss_elements_refresh((int64_t)now);
+    }
+    double r[3], el, az, lat, lon, alt;
+    if (!s_iss_el_ok || !sgp4_propagate(&s_iss_el, (double)now, r)) {
+        return false;
+    }
+    sgp4_look(r, (double)now, home_lat, home_lon, 0.0, &el, &az, NULL);
+    sgp4_subpoint(r, (double)now, &lat, &lon, &alt);
+    st->valid = true;
+    st->lat = lat;
+    st->lon = lon;
+    st->alt_km = (float)alt;
+    st->dist_km = (float)geo_haversine_km(home_lat, home_lon, lat, lon);
+    st->az_deg = (float)az;
+    st->elev_deg = (float)el;
+    return true;
+}
+
 static void fetch_iss(double home_lat, double home_lon)
 {
+    iss_state_t own = { 0 };
+    if (iss_from_elements(home_lat, home_lon, &own)) {
+        lock();
+        s_iss = own;
+        unlock();
+        return;
+    }
     char *buf = malloc(1024);
     if (buf == NULL) {
         return;

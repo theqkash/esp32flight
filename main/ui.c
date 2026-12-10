@@ -3341,12 +3341,20 @@ static void render_radar_extras(bool map_mode, int radius_nm)
         }
     }
     if (n_vis > 0 && top < SKY_MAX_VIS && sky.vis[top].name[0]) {
+        /* catalog names say "SL-14 R/B" for a spent rocket stage: spell it out */
+        char nm[48];
+        strlcpy(nm, sky.vis[top].name, sizeof(nm));
+        size_t nl = strlen(nm);
+        if (nl > 4 && strcmp(nm + nl - 4, " R/B") == 0) {
+            nm[nl - 4] = '\0';
+            snprintf(nm + nl - 4, sizeof(nm) - (nl - 4), " (%s)", L()->rocket_stage);
+        }
         if (n_vis > 1) {
-            lv_label_set_text_fmt(s_x_sat_status, "%s %d\xC2\xB0 %s  +%d %s", sky.vis[top].name,
+            lv_label_set_text_fmt(s_x_sat_status, "%s: %s %d\xC2\xB0 %s  +%d %s", L()->sat_prefix, nm,
                                   (int)sky.vis[top].el, lang_compass((int)sky.vis[top].az),
                                   n_vis - 1, L()->sat_more);
         } else {
-            lv_label_set_text_fmt(s_x_sat_status, "%s %d\xC2\xB0 %s", sky.vis[top].name,
+            lv_label_set_text_fmt(s_x_sat_status, "%s: %s %d\xC2\xB0 %s", L()->sat_prefix, nm,
                                   (int)sky.vis[top].el, lang_compass((int)sky.vis[top].az));
         }
         lv_obj_align(s_x_sat_status, LV_ALIGN_TOP_RIGHT, -UISX(8),

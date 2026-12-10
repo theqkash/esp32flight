@@ -45,5 +45,9 @@ void sky_set_wind(float kmh, int dir_deg);
 
 bool sky_get(sky_state_t *out);
 
+/* Mean elements from one CelesTrak GP/OMM JSON object (cJSON *). */
+#include "sgp4.h"
+bool sky_omm_init(const void *omm_json, sgp4_sat_t *out, char *name, size_t name_n);
+
 /* Display name for a CelesTrak object name ("ISS (ZARYA)" -> "ISS"). */
 const char *sky_short_name(const char *name, char *buf, size_t n);

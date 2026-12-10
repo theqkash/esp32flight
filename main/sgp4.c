@@ -329,6 +329,26 @@ void sgp4_look(const double r_teme[3], double unix_time, double lat_deg,
     enu_angles(d, lat_deg, lon_deg, el_deg, az_deg, range_km);
 }
 
+void sgp4_subpoint(const double r_teme[3], double unix_time, double *lat_deg,
+                   double *lon_deg, double *alt_km)
+{
+    const double a = 6378.137, f = 1.0 / 298.257223563;
+    double e2 = f * (2.0 - f);
+    double r[3];
+    to_ecef(r_teme, sgp4_gmst(unix_time), r);
+    double p = sqrt(r[0] * r[0] + r[1] * r[1]);
+    double lat = atan2(r[2], p * (1.0 - e2));
+    double n = a;
+    for (int i = 0; i < 5; i++) {
+        double sl = sin(lat);
+        n = a / sqrt(1.0 - e2 * sl * sl);
+        lat = atan2(r[2] + e2 * n * sl, p);
+    }
+    *lat_deg = lat / DEG2RAD;
+    *lon_deg = atan2(r[1], r[0]) / DEG2RAD;
+    *alt_km = p / cos(lat) - n;
+}
+
 void sgp4_sun_dir(double unix_time, double s[3])
 {
     double n = julian_date(unix_time) - 2451545.0;

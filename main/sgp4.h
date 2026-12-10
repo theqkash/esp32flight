@@ -38,6 +38,10 @@ void sgp4_look(const double r_teme[3], double unix_time, double lat_deg,
                double lon_deg, double h_km, double *el_deg, double *az_deg,
                double *range_km);
 
+/* Point on the ground under a TEME position: geodetic degrees, height km. */
+void sgp4_subpoint(const double r_teme[3], double unix_time, double *lat_deg,
+                   double *lon_deg, double *alt_km);
+
 /* Unit vector to the Sun in an inertial frame aligned with TEME (good to a
  * fraction of a degree, plenty for shadow and twilight tests). */
 void sgp4_sun_dir(double unix_time, double s[3]);
