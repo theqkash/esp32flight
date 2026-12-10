@@ -86,7 +86,7 @@ static esp_err_t get_with_hdr_t(const char *url, char *buf, size_t buf_size, siz
         return err;
     }
     if (status < 200 || status >= 300) {
-        ESP_LOGW(TAG, "GET %s -> HTTP %d", url, status);
+        ESP_LOGW(TAG, "GET %s -> HTTP %d: %.160s", url, status, buf);
         return ESP_ERR_HTTP_BASE + status;
     }
     if (sink.overflow) {

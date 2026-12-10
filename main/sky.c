@@ -6,6 +6,7 @@
 #include <string.h>
 #include <time.h>
 #include "cJSON.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -46,9 +47,41 @@ typedef struct {
     sgp4_sat_t el;
 } sat_t;
 
+#ifndef EXT_RAM_NOINIT_ATTR
+#define EXT_RAM_NOINIT_ATTR
+#endif
+
+/* The elements live in PSRAM that a software restart leaves alone: saving
+ * settings restarts the device, and CelesTrak blocks addresses that fetch
+ * the same data too often (a long settings session got a home network
+ * a 403). Checked by magic, layout size and a checksum, so a cold boot or
+ * a firmware with another layout simply downloads again. */
+#define SAT_STORE_MAGIC 0x53415431u   /* "SAT1" */
+typedef struct {
+    uint32_t magic;
+    uint32_t size;        /* sizeof(sat_t): catches a changed layout */
+    int32_t  n;
+    int64_t  loaded_at;   /* unix */
+    uint32_t sum;
+    sat_t    sats[SAT_MAX];
+} sat_store_t;
+EXT_RAM_NOINIT_ATTR static sat_store_t s_store;
+
+static uint32_t store_sum(void)
+{
+    uint32_t h = 2166136261u;
+    const uint8_t *p = (const uint8_t *)s_store.sats;
+    size_t len = (size_t)s_store.n * sizeof(sat_t);
+    for (size_t i = 0; i < len; i++) {
+        h = (h ^ p[i]) * 16777619u;
+    }
+    h ^= (uint32_t)s_store.n ^ (uint32_t)s_store.loaded_at;
+    return h;
+}
+
 static SemaphoreHandle_t s_mux;
 static sky_state_t s_st;
-static sat_t *s_sats;
+static sat_t *s_sats = s_store.sats;
 static int s_nsat;
 static int64_t s_sat_loaded_at;     /* unix */
 static int64_t s_sat_next_try;      /* unix */
@@ -158,17 +191,10 @@ static void load_elements(int64_t now)
         s_sat_next_try = now + SAT_RETRY_S;
         return;
     }
-    if (s_sats == NULL) {
-        s_sats = heap_caps_calloc(SAT_MAX, sizeof(sat_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (s_sats == NULL) {
-            cJSON_Delete(root);
-            s_sat_next_try = now + SAT_RETRY_S;
-            return;
-        }
-    }
     int n = 0;
     const cJSON *o;
     lock();
+    s_store.magic = 0;   /* a restart mid-rewrite must not trust half a set */
     cJSON_ArrayForEach(o, root) {
         if (n >= SAT_MAX) {
             break;
@@ -182,6 +208,11 @@ static void load_elements(int64_t now)
         n++;
     }
     s_nsat = n;
+    s_store.n = n;
+    s_store.loaded_at = now;
+    s_store.size = sizeof(sat_t);
+    s_store.sum = store_sum();
+    s_store.magic = SAT_STORE_MAGIC;
     unlock();
     cJSON_Delete(root);
     s_sat_loaded_at = now;
@@ -328,8 +359,9 @@ static void scan_passes(double now, double lat, double lon)
             snprintf(msg, sizeof(msg), "%s visible from %s: appears in the %s, highest %d\xC2\xB0 in the %s.",
                      best_name, hhmm, compass_en(best_az_rise), (int)best_max,
                      compass_en(best_az_max));
+            ESP_LOGI(TAG, "pass push: %s", msg);
             notify_send(title, msg);
-            ui_toast(msg);
+            ui_notice(msg);
         }
     }
 }
@@ -384,8 +416,9 @@ static void fetch_kp(double now, double lat, double lon)
         char msg[160];
         snprintf(msg, sizeof(msg), "Aurora possible: Kp %.1f, your latitude needs about %.0f. Look %s, away from city lights.",
                  kp, (double)need, lat >= 0 ? "north" : "south");
+        ESP_LOGI(TAG, "aurora push: %s", msg);
         notify_send("esp32flight: aurora alert", msg);
-        ui_toast(msg);
+        ui_notice(msg);
     }
 }
 
@@ -408,6 +441,21 @@ void sky_poll(double lat, double lon)
     int64_t now = (int64_t)tnow;
 
     if (cfg->sat_enabled) {
+        static bool restored;
+        if (!restored) {
+            restored = true;
+            if (s_store.magic == SAT_STORE_MAGIC && s_store.size == sizeof(sat_t) &&
+                s_store.n > 0 && s_store.n <= SAT_MAX && store_sum() == s_store.sum &&
+                now >= s_store.loaded_at && now - s_store.loaded_at < SAT_REFRESH_S) {
+                lock();
+                s_nsat = s_store.n;
+                unlock();
+                s_sat_loaded_at = s_store.loaded_at;
+                s_sat_next_try = s_store.loaded_at + SAT_REFRESH_S;
+                ESP_LOGI(TAG, "%d satellites kept from before the restart (%d min old)",
+                         s_nsat, (int)((now - s_store.loaded_at) / 60));
+            }
+        }
         if (now >= s_sat_next_try) {
             load_elements(now);
         }
@@ -457,4 +505,19 @@ bool sky_get(sky_state_t *out)
     *out = s_st;
     unlock();
     return out->wind_valid || out->kp_valid || out->sats_on;
+}
+
+bool sky_iss_elements(sgp4_sat_t *out)
+{
+    bool ok = false;
+    lock();
+    for (int i = 0; i < s_nsat; i++) {
+        if (strncmp(s_sats[i].name, "ISS", 3) == 0) {
+            *out = s_sats[i].el;
+            ok = true;
+            break;
+        }
+    }
+    unlock();
+    return ok;
 }

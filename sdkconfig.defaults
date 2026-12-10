@@ -65,3 +65,7 @@ CONFIG_LWIP_MAX_SOCKETS=16
 # miss bounce-buffer EOFs: the screen jumps at boot (#35, field reports).
 # CPU0 work yields on its own; skip the idle check there.
 # CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0 is not set
+
+# satellite elements survive soft restarts (settings saves restart the device;
+# CelesTrak blocks addresses that download the same data too often)
+CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY=y

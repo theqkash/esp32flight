@@ -6651,10 +6651,12 @@ static void render_list_rows(void)
 /* ---------- toast + physical input actions (#13) ---------- */
 
 static lv_obj_t *s_toast;
+static lv_timer_t *s_toast_timer;
 
 static void toast_close(lv_timer_t *t)
 {
     (void)t;
+    s_toast_timer = NULL;   /* one-shot: LVGL frees it after this call */
     if (lvgl_port_lock(200 / portTICK_PERIOD_MS)) {
         if (s_toast != NULL) {
             lv_obj_del(s_toast);
@@ -6664,10 +6666,27 @@ static void toast_close(lv_timer_t *t)
     }
 }
 
-void ui_toast(const char *text)
+static void toast_click_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_toast_timer != NULL) {
+        lv_timer_del(s_toast_timer);
+        s_toast_timer = NULL;
+    }
+    if (s_toast != NULL) {
+        lv_obj_del_async(s_toast);
+        s_toast = NULL;
+    }
+}
+
+static void toast_show(const char *text, uint32_t ms, bool notice)
 {
     if (!lvgl_port_lock(200 / portTICK_PERIOD_MS)) {
         return;
+    }
+    if (s_toast_timer != NULL) {   /* an older toast's timer must not close this one */
+        lv_timer_del(s_toast_timer);
+        s_toast_timer = NULL;
     }
     if (s_toast != NULL) {
         lv_obj_del(s_toast);
@@ -6677,16 +6696,33 @@ void ui_toast(const char *text)
     lv_obj_set_size(s_toast, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_align(s_toast, LV_ALIGN_BOTTOM_MID, 0, -UISY(24));
     lv_obj_set_style_bg_color(s_toast, COL_PANEL, 0);
-    lv_obj_set_style_border_width(s_toast, 1, 0);
+    lv_obj_set_style_border_width(s_toast, notice ? 2 : 1, 0);
     lv_obj_set_style_border_color(s_toast, COL_ACCENT, 0);
     lv_obj_set_style_radius(s_toast, UISY(10), 0);
-    lv_obj_set_style_pad_all(s_toast, UISY(10), 0);
+    lv_obj_set_style_pad_all(s_toast, UISY(notice ? 14 : 10), 0);
     lv_obj_clear_flag(s_toast, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_t *l = make_label(s_toast, UIFONT(&font_pl_16, &font_pl_10), COL_TEXT);
+    if (notice) {
+        /* long alerts wrap instead of running off the screen; a tap closes */
+        lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(l, SCR_W * 3 / 4);
+        lv_obj_add_flag(s_toast, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(s_toast, toast_click_cb, LV_EVENT_CLICKED, NULL);
+    }
     lv_label_set_text(l, text);
-    lv_timer_t *t = lv_timer_create(toast_close, 2200, NULL);
-    lv_timer_set_repeat_count(t, 1);
+    s_toast_timer = lv_timer_create(toast_close, ms, NULL);
+    lv_timer_set_repeat_count(s_toast_timer, 1);
     lvgl_port_unlock();
+}
+
+void ui_toast(const char *text)
+{
+    toast_show(text, 2200, false);
+}
+
+void ui_notice(const char *text)
+{
+    toast_show(text, 20000, true);
 }
 
 /* UI-side actions for input_ctl. MUST be called while holding the LVGL

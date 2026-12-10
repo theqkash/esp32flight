@@ -669,7 +669,7 @@ static void track_events(const char *id, const aircraft_t *ac)
                 snprintf(msg, sizeof(msg), "%s is in the air.", id);
             }
             notify_send(title, msg);
-            ui_toast(msg);
+            ui_notice(msg);
         }
         s_airborne = true;
         s_landed = false;
@@ -686,7 +686,7 @@ static void track_events(const char *id, const aircraft_t *ac)
         snprintf(msg, sizeof(msg), ac != NULL ? "%s has landed." :
                  "%s has landed (lost from coverage on final approach).", id);
         notify_send(title, msg);
-        ui_toast(msg);
+        ui_notice(msg);
     }
 }
 

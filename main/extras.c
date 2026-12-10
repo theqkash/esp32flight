@@ -79,8 +79,8 @@ static void iss_elements_refresh(int64_t now)
         cJSON_Delete(root);
     }
     free(buf);
-    s_iss_el_next = now + (ok ? 12 * 3600 : 30 * 60);
-    ESP_LOGI(TAG, "ISS elements %s", ok ? "loaded" : "unavailable, retry in 30 min");
+    s_iss_el_next = now + (ok ? 12 * 3600 : 5 * 60);
+    ESP_LOGI(TAG, "ISS elements %s", ok ? "loaded" : "unavailable, retry in 5 min");
 }
 
 static bool iss_from_elements(double home_lat, double home_lon, iss_state_t *st)
@@ -89,7 +89,13 @@ static bool iss_from_elements(double home_lat, double home_lon, iss_state_t *st)
     if (now < 1600000000) {
         return false;
     }
-    if (now >= s_iss_el_next) {
+    /* the satellite layer already downloads the ISS with the rest of the
+     * bright ones: one CelesTrak request instead of two */
+    if (settings_get()->sat_enabled) {
+        if (sky_iss_elements(&s_iss_el)) {
+            s_iss_el_ok = true;
+        }
+    } else if (now >= s_iss_el_next) {
         iss_elements_refresh((int64_t)now);
     }
     double r[3], el, az, lat, lon, alt;
