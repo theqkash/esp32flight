@@ -233,6 +233,10 @@ static const char INDEX_HTML[] =
 "<div class='help'>Radar and sky map show planes up to the screen edges, not just inside your radius. Lists, alerts and stats always count your radius only. Off downloads less data.</div></div>"
 "<div><label>Airport tags on maps</label><select id='c_map_airports'><option value='1'>on (default)</option><option value='0'>off</option></select>"
 "<div class='help'>Tappable airport codes on the radar map and the sky screensaver.</div></div>"
+"<div><label>Satellites you can see</label><select id='c_sat_enabled'><option value='0'>off (default)</option><option value='1'>on</option></select>"
+"<div class='help'>Bright satellites over your sky after dusk, computed on the device from CelesTrak data; a push a few minutes before a high ISS, Tiangong or Hubble pass.</div></div>"
+"<div><label>Aurora alerts</label><select id='c_aurora_enabled'><option value='0'>off (default)</option><option value='1'>on</option></select>"
+"<div class='help'>Watches the planetary K index from NOAA and sends a push when the aurora could reach your horizon after dark.</div></div>"
 "<div><label>Screensaver style</label><select id='c_amb_style'><option value='0'>sky map</option><option value='1'>retro radar</option></select></div>"
 "<div><label>Labels on the sky screensaver</label><select id='c_amb_no_labels'><option value='0'>callsign labels (default)</option><option value='1'>planes only</option></select>"
 "<div class='help'>Planes only keeps the map clear near busy airports; tap a plane for its details.</div></div>"
@@ -327,6 +331,8 @@ static const char INDEX_HTML[] =
 "<div class='help'>Free account at openaip.net; powers the airspace zone layer.</div></div>"
 "<div><label>aisstream.io API key</label><input id='c_ais_key'>"
 "<div class='help'>Free key at aisstream.io; powers the ship layer.</div></div>"
+"<div><label>airplanes.live API key</label><input id='c_apl_key'>"
+"<div class='help'>airplanes.live now answers only with a key, which its feeders get. With one it joins adsb.lol and adsb.fi as a third aircraft source.</div></div>"
 "<div><label>CARTO basemaps key</label><input id='c_carto_key' placeholder='blank = OSM with built-in dark style'>"
 "<div class='help'>Blank: OpenStreetMap tiles restyled dark on the device. With a free key from carto.com/basemaps/apikey: CARTO&#39;s native dark_all / light_all.</div></div>"
 "<div><label>Custom tile URL template</label><input id='c_tile_url' placeholder='https://tiles.example.com/{z}/{x}/{y}.png'>"
@@ -463,7 +469,7 @@ static const char INDEX_HTML[] =
 "const r=await fetch('/api/state');const d=await r.json();metric=!!d.metric;lastd=d;"
 "let w=d.weather?` &nbsp;|&nbsp; ${tempF?Math.round(d.weather.temp_c*9/5+32)+'\\u00B0F':d.weather.temp_c+'\\u00B0C'} ${d.weather.desc}, wind ${d.weather.wind_kmh} km/h`:'';"
 "const n=d.net||{};"
-"document.getElementById('hdr').innerHTML=`${d.city||''} (${(+d.lat).toFixed(3)}, ${(+d.lon).toFixed(3)}), radius ${d.radius_km} km${w}`+((d.stats&&d.stats.metar)?`<br><span style='font-family:ui-monospace,monospace;font-size:12px'>${d.stats.metar}${(d.stats.taf?`<br>${d.stats.taf}`:'')}</span>`:'');"
+"document.getElementById('hdr').innerHTML=`${d.city||''} (${(+d.lat).toFixed(3)}, ${(+d.lon).toFixed(3)}), radius ${d.radius_km} km${w}`+((d.sky&&d.sky.line)?`<br><span style='font-size:12px'>${d.sky.line}</span>`:'')+((d.stats&&d.stats.metar)?`<br><span style='font-family:ui-monospace,monospace;font-size:12px'>${d.stats.metar}${(d.stats.taf?`<br>${d.stats.taf}`:'')}</span>`:'');"
 "const s=d.stats||{};if(s.version)document.getElementById('ver').textContent='v'+s.version;document.getElementById('cards').innerHTML="
 "`<div class='card'>Network<b>${n.ssid?`${n.ssid} ${n.rssi||''} dBm`:location.host}</b>${[n.ip,n.mdns,n.heap_int?`RAM ${Math.round(n.heap_int/1024)} KB`:'',s.version?`v${s.version}`:''].filter(Boolean).join(' \\u00B7 ')}</div>`+"
 "`<div class='card'>Unique aircraft<b>${s.unique_aircraft||0}</b></div>`+"
@@ -596,7 +602,7 @@ static const char INDEX_HTML[] =
 "if(c.local_adsb_use&&c.local_merge)document.getElementById('c_local_adsb_use').value='2';"
 "document.getElementById('cfgsave').disabled=false;}catch(e){}}"
 "async function saveCfg(){const c={};"
-"['ssid','pass','web_pass','ntfy_topic','mqtt_uri','fa_key','watch_regs','webhook_url','local_adsb','filter_airport','openaip_key','ais_key','carto_key','tile_url'].forEach(k=>{const v=document.getElementById('c_'+k).value;if((k!=='pass'&&k!=='web_pass')||v)c[k]=v;});"
+"['ssid','pass','web_pass','ntfy_topic','mqtt_uri','fa_key','watch_regs','webhook_url','local_adsb','filter_airport','openaip_key','ais_key','apl_key','carto_key','tile_url'].forEach(k=>{const v=document.getElementById('c_'+k).value;if((k!=='pass'&&k!=='web_pass')||v)c[k]=v;});"
 "c.cpa_alerts=document.getElementById('c_cpa_alerts').value==='1';"
 "c.cpa_all=document.getElementById('c_cpa_all').value==='1';"
 "c.filter_apt_exclude=document.getElementById('c_filter_apt_exclude').value==='1';"
@@ -623,6 +629,8 @@ static const char INDEX_HTML[] =
 "c.show_trails=document.getElementById('c_show_trails').value==='1';"
 "c.wide_traffic=document.getElementById('c_wide_traffic').value==='1';"
 "c.map_airports=document.getElementById('c_map_airports').value==='1';"
+"c.sat_enabled=document.getElementById('c_sat_enabled').value==='1';"
+"c.aurora_enabled=document.getElementById('c_aurora_enabled').value==='1';"
 "c.map_light=document.getElementById('c_map_light').value==='1';"
 "c.retro_map=document.getElementById('c_retro_map').value==='1';"
 "c.smooth_motion=document.getElementById('c_smooth_motion').value==='1';"
@@ -792,6 +800,9 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "wake_radius_nm", c->wake_radius_nm);
     cJSON_AddBoolToObject(root, "wide_traffic", c->wide_traffic);
     cJSON_AddBoolToObject(root, "map_airports", c->map_airports);
+    cJSON_AddBoolToObject(root, "sat_enabled", c->sat_enabled);
+    cJSON_AddBoolToObject(root, "aurora_enabled", c->aurora_enabled);
+    cJSON_AddStringToObject(root, "apl_key", c->apl_key);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     {
         int used, limit;
@@ -914,6 +925,9 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "wake_radius_nm", c->wake_radius_nm);
     cJSON_AddBoolToObject(root, "wide_traffic", c->wide_traffic);
     cJSON_AddBoolToObject(root, "map_airports", c->map_airports);
+    cJSON_AddBoolToObject(root, "sat_enabled", c->sat_enabled);
+    cJSON_AddBoolToObject(root, "aurora_enabled", c->aurora_enabled);
+    cJSON_AddStringToObject(root, "apl_key", c->apl_key);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     cJSON_AddNumberToObject(root, "fa_limit", c->fa_limit);
     cJSON_AddBoolToObject(root, "pin_nearest", c->pin_nearest);
@@ -969,7 +983,22 @@ static esp_err_t config_post(httpd_req_t *req)
 {
     AUTH_GUARD(req);
     static char body[4096];   /* config posts and full backup restores */
-    int len = httpd_req_recv(req, body, sizeof(body) - 1);
+    if (req->content_len >= sizeof(body)) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too large");
+    }
+    /* one recv returns what has arrived so far: a backup restore spans
+     * several TCP segments and used to fail now and then as "bad json" */
+    int len = 0;
+    while (len < (int)req->content_len) {
+        int r = httpd_req_recv(req, body + len, req->content_len - len);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue;
+        }
+        if (r <= 0) {
+            break;
+        }
+        len += r;
+    }
     if (len <= 0) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty body");
     }
@@ -1009,6 +1038,13 @@ static esp_err_t config_post(httpd_req_t *req)
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "map_airports")))) {
         c->map_airports = cJSON_IsTrue(j);
     }
+    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "sat_enabled")))) {
+        c->sat_enabled = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "aurora_enabled")))) {
+        c->aurora_enabled = cJSON_IsTrue(j);
+    }
+    set_str_field(root, "apl_key", c->apl_key, sizeof(c->apl_key));
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "clock_12h")))) {
         c->clock_12h = cJSON_IsTrue(j);
     }

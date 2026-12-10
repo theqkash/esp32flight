@@ -98,6 +98,9 @@ void settings_load(void)
     s_settings.wake_radius_nm = 5;
     s_settings.wide_traffic = true;
     s_settings.map_airports = true;
+    s_settings.sat_enabled = false;
+    s_settings.aurora_enabled = false;
+    s_settings.apl_key[0] = '\0';
     memset(s_settings.fav_name, 0, sizeof(s_settings.fav_name));
 
     nvs_handle_t h;
@@ -313,6 +316,13 @@ void settings_load(void)
     if (nvs_get_u8(h, "mapapts", &b8) == ESP_OK) {
         s_settings.map_airports = b8 != 0;
     }
+    if (nvs_get_u8(h, "satvis", &b8) == ESP_OK) {
+        s_settings.sat_enabled = b8 != 0;
+    }
+    if (nvs_get_u8(h, "aurora", &b8) == ESP_OK) {
+        s_settings.aurora_enabled = b8 != 0;
+    }
+    get_str(h, "aplkey", s_settings.apl_key, sizeof(s_settings.apl_key));
     for (int f = 0; f < 3; f++) {
         char key[12], val[64] = "";
         snprintf(key, sizeof(key), "fav%d", f);
@@ -417,6 +427,9 @@ esp_err_t settings_save(void)
     nvs_set_i32(h, "wakerad", s_settings.wake_radius_nm);
     nvs_set_u8(h, "widetfc", s_settings.wide_traffic ? 1 : 0);
     nvs_set_u8(h, "mapapts", s_settings.map_airports ? 1 : 0);
+    nvs_set_u8(h, "satvis", s_settings.sat_enabled ? 1 : 0);
+    nvs_set_u8(h, "aurora", s_settings.aurora_enabled ? 1 : 0);
+    nvs_set_str(h, "aplkey", s_settings.apl_key);
     for (int f = 0; f < 3; f++) {
         char key[12], val[64];
         snprintf(key, sizeof(key), "fav%d", f);

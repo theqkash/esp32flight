@@ -26,6 +26,7 @@
 #include "metar.h"
 #include "units.h"
 #include "extras.h"
+#include "sky.h"
 #include "ships.h"
 #include "airspace.h"
 #include "dailystats.h"
@@ -596,6 +597,7 @@ static lv_obj_t *s_sv_chart;
 static lv_chart_series_t *s_sv_series;
 static lv_obj_t *s_sv_top[8];
 static lv_obj_t *s_sv_metar;
+static lv_obj_t *s_sv_sky;
 static lv_obj_t *s_sv_days;
 static app_stats_t s_stats_snap;
 static lv_obj_t *s_mb_logo, *s_mb_callsign, *s_mb_type, *s_mb_route, *s_mb_stats, *s_mb_bar;
@@ -3002,6 +3004,7 @@ static void build_radar_panel(lv_obj_t *scr)
 #define MAX_SHIP_MARKERS 40
 
 static lv_obj_t *s_x_iss_dot, *s_x_iss_lbl, *s_x_iss_status;
+static lv_obj_t *s_x_sat_status;
 static lv_obj_t *s_x_sonde_dot[MAX_SONDES], *s_x_sonde_lbl[MAX_SONDES];
 static lv_obj_t *s_x_ship_dot[MAX_SHIP_MARKERS], *s_x_ship_lbl[MAX_SHIP_MARKERS];
 
@@ -3261,6 +3264,7 @@ static void render_radar_extras(bool map_mode, int radius_nm)
         s_x_iss_lbl = extra_lbl(lv_color_hex(0x9be8ff));
         s_x_iss_status = extra_lbl(lv_color_hex(0x9be8ff));
         lv_obj_align(s_x_iss_status, LV_ALIGN_TOP_RIGHT, -UISX(8), UISY(6));
+        s_x_sat_status = extra_lbl(lv_color_hex(0xd8c8ff));
         for (int i = 0; i < MAX_SONDES; i++) {
             s_x_sonde_dot[i] = extra_dot(lv_color_hex(0xffb347), 10, LV_RADIUS_CIRCLE);
             s_x_sonde_lbl[i] = extra_lbl(lv_color_hex(0xffb347));
@@ -3316,6 +3320,24 @@ static void render_radar_extras(bool map_mode, int radius_nm)
         lv_obj_clear_flag(s_x_iss_lbl, LV_OBJ_FLAG_HIDDEN);
     } else if (iss_status) {
         lv_obj_clear_flag(s_x_iss_status, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    /* naked-eye satellites up right now (dark sky, sunlit, above 10 deg) */
+    sky_state_t sky;
+    if (sky_get(&sky) && sky.sats_on && sky.n_vis > 0) {
+        if (sky.n_vis > 1) {
+            lv_label_set_text_fmt(s_x_sat_status, "%s %d\xC2\xB0 %s  +%d %s", sky.vis[0].name,
+                                  (int)sky.vis[0].el, lang_compass((int)sky.vis[0].az),
+                                  sky.n_vis - 1, L()->sat_more);
+        } else {
+            lv_label_set_text_fmt(s_x_sat_status, "%s %d\xC2\xB0 %s", sky.vis[0].name,
+                                  (int)sky.vis[0].el, lang_compass((int)sky.vis[0].az));
+        }
+        lv_obj_align(s_x_sat_status, LV_ALIGN_TOP_RIGHT, -UISX(8),
+                     iss_status ? UISY(28) : UISY(6));
+        lv_obj_clear_flag(s_x_sat_status, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_x_sat_status, LV_OBJ_FLAG_HIDDEN);
     }
 
     sonde_t sondes[MAX_SONDES];
@@ -5277,6 +5299,21 @@ static void build_stats_panel(lv_obj_t *scr)
     lv_obj_set_style_pad_column(s_sv_chart, 2, LV_PART_ITEMS);
     s_sv_series = lv_chart_add_series(s_sv_chart, COL_ACCENT, LV_CHART_AXIS_PRIMARY_Y);
 
+    /* winds aloft and Kp share the chart caption row, right-aligned */
+    s_sv_sky = make_label(c, UIFONT(&font_pl_14, &font_pl_8), COL_DIM);
+    {
+        /* whatever the caption leaves free; small panels cut it with dots */
+        lv_point_t csz;
+        lv_txt_get_size(&csz, L()->st_hourly, UIFONT(&font_pl_14, &font_pl_8), 0, 0,
+                        LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        int sky_w = DTL_W - csz.x - UISX(16);
+        lv_obj_set_width(s_sv_sky, sky_w > UISX(40) ? sky_w : UISX(40));
+        lv_label_set_long_mode(s_sv_sky, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(s_sv_sky, LV_TEXT_ALIGN_RIGHT, 0);
+    }
+    lv_obj_align(s_sv_sky, LV_ALIGN_TOP_RIGHT, 0, UISY(112));
+    lv_label_set_text(s_sv_sky, "");
+
     lv_obj_t *th = make_label(c, UIFONT(&font_pl_14, &font_pl_8), COL_DIM);
     lv_label_set_text(th, L()->st_top_airlines);
     lv_obj_set_pos(th, 0, UISY(272) + vext);
@@ -5284,6 +5321,9 @@ static void build_stats_panel(lv_obj_t *scr)
     for (int i = 0; i < 8; i++) {
         s_sv_top[i] = make_label(c, UIFONT(&font_pl_16, &font_pl_10), COL_TEXT);
         lv_obj_set_pos(s_sv_top[i], (i % 2) * (DTL_W / 2 + UISX(7)), UISY(298) + vext + (i / 2) * UISY(26));
+        /* a long airline name must not run into the right column */
+        lv_obj_set_width(s_sv_top[i], DTL_W / 2 - UISX(7));
+        lv_label_set_long_mode(s_sv_top[i], LV_LABEL_LONG_DOT);
         lv_label_set_text(s_sv_top[i], "");
         if (i >= 6) {
             lv_obj_add_flag(s_sv_top[i], LV_OBJ_FLAG_HIDDEN);
@@ -5314,6 +5354,12 @@ static void render_stats_panel(void)
                    ((uint32_t)settings_get()->lang << 2) |
                    ((uint32_t)(metar_get()[0]) << 8) |
                    ((uint32_t)strlen(metar_get()) << 16);
+    {
+        sky_state_t sk;
+        sky_get(&sk);
+        sig ^= ((uint32_t)sk.wind_kt * 2654435761u) ^ ((uint32_t)sk.wind_dir << 20) ^
+               ((uint32_t)(sk.kp * 100.0f) << 4) ^ ((uint32_t)sk.kp_valid << 31);
+    }
     if (s_sv_valid &&
         memcmp(&s_stats_snap, &s_sv_last, sizeof(s_sv_last)) == 0 &&
         sig == s_sv_last_sig) {
@@ -5360,11 +5406,24 @@ static void render_stats_panel(void)
     }
     lv_label_set_text(s_sv_metar, mt);
 
+    char skyl[96];
+    size_t sl = 0;
+    skyl[0] = '\0';
+    sky_state_t sky;
+    sky_get(&sky);
+    if (sky.wind_valid) {
+        sl += snprintf(skyl, sizeof(skyl), L()->wind_aloft_fmt, sky.wind_dir, sky.wind_kt);
+    }
+    if (sky.kp_valid && sl < sizeof(skyl)) {
+        snprintf(skyl + sl, sizeof(skyl) - sl, "%sKp %.1f", sl ? " \xC2\xB7 " : "", (double)sky.kp);
+    }
+    lv_label_set_text(s_sv_sky, skyl);
+
     for (int i = 0; i < 8; i++) {
         if (i < s_stats_snap.top_n) {
             const char *name = airlines_get_cached(s_stats_snap.top[i].code);
             char row[64];
-            snprintf(row, sizeof(row), "%s  %.28s  \xC3\x97%d",
+            snprintf(row, sizeof(row), "%s  %.18s  \xC3\x97%d",
                      s_stats_snap.top[i].code,
                      name != NULL && name[0] ? name : "",
                      s_stats_snap.top[i].n);

@@ -58,6 +58,9 @@ static lv_obj_t *s_sw_route;
 static lv_obj_t *s_sw_trails;
 static lv_obj_t *s_sw_wide;
 static lv_obj_t *s_sw_mapapts;
+static lv_obj_t *s_sw_sat;
+static lv_obj_t *s_sw_aurora;
+static lv_obj_t *s_ta_apl;
 static lv_obj_t *s_slider_bright, *s_sw_clk12, *s_sw_brightctl;
 static lv_obj_t *s_dd_units, *s_dd_metar, *s_sw_cycle, *s_sw_nauto;
 static lv_obj_t *s_dd_amb_style;
@@ -388,6 +391,8 @@ static void save_cb(lv_event_t *e)
     cfg->show_trails = lv_obj_has_state(s_sw_trails, LV_STATE_CHECKED);
     cfg->wide_traffic = lv_obj_has_state(s_sw_wide, LV_STATE_CHECKED);
     cfg->map_airports = lv_obj_has_state(s_sw_mapapts, LV_STATE_CHECKED);
+    cfg->sat_enabled = lv_obj_has_state(s_sw_sat, LV_STATE_CHECKED);
+    cfg->aurora_enabled = lv_obj_has_state(s_sw_aurora, LV_STATE_CHECKED);
     cfg->clock_12h = lv_obj_has_state(s_sw_clk12, LV_STATE_CHECKED);
 #ifndef APKFLIGHT
     if (s_slider_bright != NULL) {
@@ -424,6 +429,7 @@ static void save_cb(lv_event_t *e)
     strlcpy(cfg->ntfy_topic, lv_textarea_get_text(s_ta_ntfy), sizeof(cfg->ntfy_topic));
     strlcpy(cfg->mqtt_uri, lv_textarea_get_text(s_ta_mqtt), sizeof(cfg->mqtt_uri));
     strlcpy(cfg->fa_key, lv_textarea_get_text(s_ta_fa), sizeof(cfg->fa_key));
+    strlcpy(cfg->apl_key, lv_textarea_get_text(s_ta_apl), sizeof(cfg->apl_key));
     {
         int lim = atoi(lv_textarea_get_text(s_ta_fa_limit));
         if (lim >= 10 && lim <= 20000) {
@@ -806,10 +812,12 @@ void ui_settings_open(void)
     s_sw_trails = add_switch(p, L()->trails_lbl, 380, 768, cfg->show_trails);
     s_sw_wide = add_switch(p, L()->wide_traffic_lbl, 0, 912, cfg->wide_traffic);
     s_sw_mapapts = add_switch(p, L()->map_airports_lbl, 380, 912, cfg->map_airports);
+    s_sw_sat = add_switch(p, L()->sat_lbl, 0, 964, cfg->sat_enabled);
+    s_sw_aurora = add_switch(p, L()->aurora_lbl, 380, 964, cfg->aurora_enabled);
     /* extra bottom scroll margin so the last switch row sits comfortably above the bezel */
     lv_obj_t *flt_pad = lv_obj_create(p);
     lv_obj_set_size(flt_pad, 1, UISY(48));
-    lv_obj_set_pos(flt_pad, 0, UISY(960));
+    lv_obj_set_pos(flt_pad, 0, UISY(1012));
     lv_obj_set_style_bg_opa(flt_pad, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(flt_pad, 0, 0);
     lv_obj_clear_flag(flt_pad, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -855,7 +863,10 @@ void ui_settings_open(void)
     add_section(p, L()->sec_smart, 632);
     add_label(p, L()->lbl_mqtt, 0, 664);
     s_ta_mqtt = add_textarea(p, 0, 688, 360, cfg->mqtt_uri, false);
-    add_hint(p, L()->hint_mqtt, 0, 734, 740);
+    add_hint(p, L()->hint_mqtt, 0, 734, 360);
+    add_label(p, L()->lbl_apl, 380, 664);
+    s_ta_apl = add_textarea(p, 380, 688, 360, cfg->apl_key, false);
+    add_hint(p, L()->hint_apl, 380, 734, 360);
 
     /* --- System --- */
     p = tab_page(tv, L()->tab_system);

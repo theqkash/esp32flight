@@ -183,9 +183,24 @@ esp_err_t http_get_keepalive_t(int slot, const char *url,
     return http_get_keepalive(slot, url, buf, buf_size, out_len);
 }
 
+static const char *s_ka_hdr_key[HTTP_KEEPALIVE_SLOTS];
+static const char *s_ka_hdr_val[HTTP_KEEPALIVE_SLOTS];
+
+void http_keepalive_set_header(int slot, const char *key, const char *val)
+{
+    if (slot < 0 || slot >= HTTP_KEEPALIVE_SLOTS) {
+        return;
+    }
+    s_ka_hdr_key[slot] = key;
+    s_ka_hdr_val[slot] = (val != NULL && val[0] != '\0') ? val : NULL;
+}
+
 esp_err_t http_get_keepalive(int slot, const char *url,
                              char *buf, size_t buf_size, size_t *out_len)
 {
-    (void)slot;
+    if (slot >= 0 && slot < HTTP_KEEPALIVE_SLOTS && s_ka_hdr_val[slot] != NULL) {
+        return http_get_to_buffer_hdr(url, buf, buf_size, out_len,
+                                      s_ka_hdr_key[slot], s_ka_hdr_val[slot]);
+    }
     return http_get_to_buffer(url, buf, buf_size, out_len);
 }

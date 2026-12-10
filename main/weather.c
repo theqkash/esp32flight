@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "cJSON.h"
+#include "sky.h"
 #include "esp_log.h"
 #include "http_util.h"
 
@@ -15,10 +16,10 @@ esp_err_t weather_fetch(double lat, double lon, weather_t *out)
     out->has_elev = false;
     out->elev_m = 0;
 
-    char url[224];
+    char url[272];
     snprintf(url, sizeof(url),
              "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
-             "&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m&wind_speed_unit=kmh"
+             "&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,wind_speed_250hPa,wind_direction_250hPa&wind_speed_unit=kmh"
              "&timezone=auto",
              lat, lon);
 
@@ -58,6 +59,12 @@ esp_err_t weather_fetch(double lat, double lon, weather_t *out)
         out->wind_kmh = cJSON_IsNumber(jw) ? (float)jw->valuedouble : 0;
         out->wind_dir_deg = cJSON_IsNumber(jd) ? (int)jd->valuedouble : -1;
         out->valid = true;
+        /* winds aloft: 250 hPa is roughly FL340, airliner cruise */
+        const cJSON *ju = cJSON_GetObjectItem(cur, "wind_speed_250hPa");
+        const cJSON *jv = cJSON_GetObjectItem(cur, "wind_direction_250hPa");
+        if (cJSON_IsNumber(ju) && cJSON_IsNumber(jv)) {
+            sky_set_wind((float)ju->valuedouble, (int)jv->valuedouble);
+        }
     }
     cJSON_Delete(root);
     if (!out->valid) {

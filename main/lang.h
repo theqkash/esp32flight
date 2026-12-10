@@ -46,6 +46,8 @@ typedef struct {
     const char *smooth_motion_lbl;
     const char *trails_lbl;
     const char *wide_traffic_lbl, *map_airports_lbl;
+    const char *sat_lbl, *aurora_lbl, *sat_more, *wind_aloft_fmt;
+    const char *lbl_apl, *hint_apl;
     const char *wake_display_lbl, *wake_radius_lbl;
     const char *ladsb_use_lbl;
     const char *amb_style_lbl, *amb_style_opts;   /* screensaver style */

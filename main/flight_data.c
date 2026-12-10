@@ -379,6 +379,30 @@ static void park_if_refused(int src, esp_err_t err, int64_t now_ms)
              src, status, (int)(hold_ms / 60000));
 }
 
+/* airplanes.live (source 2) closed its open API in August 2026: it now
+ * answers only requests with a feeder's X-API-Key, and a feeder key is good
+ * for 7200 requests a day. Without a key it is skipped; with one it runs at
+ * most every 15 s (5760 a day) instead of every 8 s cycle. */
+#define APL_SRC        2
+#define APL_MIN_GAP_MS 15000
+static int64_t s_apl_last_ms = -APL_MIN_GAP_MS;
+
+static bool source_due(int i, int64_t now_ms)
+{
+    if (now_ms < s_parked_until_ms[i]) {
+        return false;
+    }
+    if (i == APL_SRC) {
+        const char *key = settings_get()->apl_key;
+        if (key[0] == '\0' || now_ms - s_apl_last_ms < APL_MIN_GAP_MS) {
+            return false;
+        }
+        http_keepalive_set_header(APL_SRC, "X-API-Key", key);
+        s_apl_last_ms = now_ms;
+    }
+    return true;
+}
+
 /* Internet aggregators, in preference order, with the union pass. */
 static esp_err_t fetch_internet(double lat, double lon, int radius_nm,
                                 aircraft_list_t *out, char *buf)
@@ -386,7 +410,7 @@ static esp_err_t fetch_internet(double lat, double lon, int radius_nm,
     /* adsb.fi: v3 is the current endpoint (v2 lat/lon is deprecated and
      * answers with the old "aircraft" key); it caps the radius at 250 nm,
      * the same as our settings. Personal, non-commercial use, 1 req/s.
-     * airplanes.live stays last and is parked after its first 403. */
+     * airplanes.live stays last and needs a key (see source_due). */
     static const char *src_fmt[N_SOURCES] = {
         "https://api.adsb.lol/v2/point/%.4f/%.4f/%d",
         "https://opendata.adsb.fi/api/v3/lat/%.4f/lon/%.4f/dist/%d",
@@ -399,7 +423,7 @@ static esp_err_t fetch_internet(double lat, double lon, int radius_nm,
     int64_t now_ms = esp_timer_get_time() / 1000;
     esp_err_t err = ESP_FAIL;
     for (int i = 0; i < N_SOURCES; i++) {
-        if (now_ms < s_parked_until_ms[i]) {
+        if (!source_due(i, now_ms)) {
             continue;
         }
         char url[128];
@@ -421,7 +445,7 @@ static esp_err_t fetch_internet(double lat, double lon, int radius_nm,
                  * stall the whole cycle. 5 s for the pass, 4 s per request. */
                 int64_t union_start_ms = esp_timer_get_time() / 1000;
                 for (int j = 0; extra != NULL && j < N_SOURCES; j++) {
-                    if (j == i || now_ms < s_parked_until_ms[j]) {
+                    if (j == i || !source_due(j, now_ms)) {
                         continue;
                     }
                     if (esp_timer_get_time() / 1000 - union_start_ms > 5000) {

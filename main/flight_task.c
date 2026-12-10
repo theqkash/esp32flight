@@ -36,6 +36,7 @@
 #include "dailystats.h"
 #include "metar.h"
 #include "extras.h"
+#include "sky.h"
 #include "ships.h"
 #include "airspace.h"
 #include "regcountry.h"
@@ -400,6 +401,54 @@ static void publish_web_state(const aircraft_list_t *list, const weather_t *wx,
         cJSON_AddNumberToObject(ji, "dist_km", (int)iss.dist_km);
         cJSON_AddNumberToObject(ji, "elev_deg", (int)iss.elev_deg);
         cJSON_AddNumberToObject(ji, "az_deg", (int)iss.az_deg);
+    }
+    sky_state_t sky;
+    if (sky_get(&sky)) {
+        cJSON *jk = cJSON_AddObjectToObject(root, "sky");
+        char line[200];
+        size_t ln = 0;
+        line[0] = '\0';
+        if (sky.wind_valid) {
+            cJSON_AddNumberToObject(jk, "wind250_kt", sky.wind_kt);
+            cJSON_AddNumberToObject(jk, "wind250_dir", sky.wind_dir);
+            ln += snprintf(line + ln, sizeof(line) - ln, "Wind at FL340: %d kt from %d\xC2\xB0",
+                           sky.wind_kt, sky.wind_dir);
+        }
+        if (sky.kp_valid && ln < sizeof(line)) {
+            cJSON_AddNumberToObject(jk, "kp", (int)(sky.kp * 100) / 100.0);
+            cJSON_AddNumberToObject(jk, "kp_needed", (int)(sky.kp_needed * 10) / 10.0);
+            if (sky.kp_needed <= 9.0f) {
+                ln += snprintf(line + ln, sizeof(line) - ln, "%sKp %.1f (aurora here from ~%.0f)",
+                               ln ? " \xC2\xB7 " : "", (double)sky.kp, (double)sky.kp_needed);
+            } else {
+                ln += snprintf(line + ln, sizeof(line) - ln, "%sKp %.1f (too far from the poles for aurora)",
+                               ln ? " \xC2\xB7 " : "", (double)sky.kp);
+            }
+        }
+        if (sky.sats_on) {
+            cJSON_AddNumberToObject(jk, "sats_visible", sky.n_vis);
+            cJSON *jv = cJSON_AddArrayToObject(jk, "sats");
+            for (int i = 0; i < SKY_MAX_VIS && sky.vis[i].name[0]; i++) {
+                cJSON *e = cJSON_CreateObject();
+                cJSON_AddStringToObject(e, "name", sky.vis[i].name);
+                cJSON_AddNumberToObject(e, "el", (int)sky.vis[i].el);
+                cJSON_AddNumberToObject(e, "az", (int)sky.vis[i].az);
+                cJSON_AddItemToArray(jv, e);
+            }
+            if (sky.n_vis > 0 && ln < sizeof(line)) {
+                ln += snprintf(line + ln, sizeof(line) - ln, "%s%d satellites visible, highest %s %d\xC2\xB0",
+                               ln ? " \xC2\xB7 " : "", sky.n_vis, sky.vis[0].name, (int)sky.vis[0].el);
+            }
+            if (sky.pass_valid) {
+                cJSON *jp = cJSON_AddObjectToObject(jk, "next_pass");
+                cJSON_AddStringToObject(jp, "name", sky.pass_name);
+                cJSON_AddNumberToObject(jp, "start", (double)sky.pass_start);
+                cJSON_AddNumberToObject(jp, "max_el", (int)sky.pass_max_el);
+                cJSON_AddNumberToObject(jp, "az_rise", (int)sky.pass_az_rise);
+                cJSON_AddNumberToObject(jp, "az_max", (int)sky.pass_az_max);
+            }
+        }
+        cJSON_AddStringToObject(jk, "line", line);
     }
     sonde_t sondes[MAX_SONDES];
     int n_sondes = extras_get_sondes(sondes, MAX_SONDES);
@@ -1126,6 +1175,7 @@ static void flight_task(void *arg)
         }
         if (primed) {
             extras_poll(lat, lon);
+            sky_poll(lat, lon);
             ships_poll(lat, lon);
             airspace_poll(lat, lon);
         }

@@ -89,6 +89,9 @@ typedef struct {
     int     wake_radius_nm;   /* proximity radius (nm) that wakes the display */
     bool    wide_traffic;     /* fetch and draw traffic across the whole map, not just radius_nm */
     bool    map_airports;     /* tappable airport tags on the radar map and sky screensaver */
+    bool    sat_enabled;      /* naked-eye satellites (CelesTrak + on-device SGP4), pass pushes */
+    bool    aurora_enabled;   /* planetary K index (NOAA SWPC) and the aurora push */
+    char    apl_key[64];      /* airplanes.live API key (feeders), empty = source skipped */
 } settings_t;
 
 /* Load from NVS (menuconfig values as first-boot defaults). Call once at

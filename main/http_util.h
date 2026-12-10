@@ -37,5 +37,9 @@ esp_err_t http_get_keepalive_t(int slot, const char *url,
                                char *buf, size_t buf_size, size_t *out_len,
                                int timeout_ms);
 
+/* Extra request header sent on every call of a keep-alive slot (API keys);
+ * value NULL or empty removes it. The strings must stay valid. */
+void http_keepalive_set_header(int slot, const char *key, const char *val);
+
 esp_err_t http_get_keepalive(int slot, const char *url,
                              char *buf, size_t buf_size, size_t *out_len);

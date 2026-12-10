@@ -31,6 +31,7 @@ typedef struct {
 #define HTTPD_DEFAULT_CONFIG() (httpd_config_t){ .server_port = HTTPD_APP_PORT }
 
 #define HTTPD_RESP_USE_STRLEN (-1)
+#define HTTPD_SOCK_ERR_TIMEOUT (-3)
 
 #define HTTPD_400_BAD_REQUEST           400
 #define HTTPD_403_FORBIDDEN             403

@@ -33,6 +33,8 @@ idf_component_register(
         "metar.c"
         "units.c"
         "extras.c"
+        "sgp4.c"
+        "sky.c"
         "ships.c"
         "airspace.c"
         "regcountry.c"

@@ -174,6 +174,18 @@ esp_err_t http_get_keepalive(int slot, const char *url,
     return http_get_keepalive_t(slot, url, buf, buf_size, out_len, 12000);
 }
 
+static const char *s_ka_hdr_key[HTTP_KEEPALIVE_SLOTS];
+static const char *s_ka_hdr_val[HTTP_KEEPALIVE_SLOTS];
+
+void http_keepalive_set_header(int slot, const char *key, const char *val)
+{
+    if (slot < 0 || slot >= HTTP_KEEPALIVE_SLOTS) {
+        return;
+    }
+    s_ka_hdr_key[slot] = key;
+    s_ka_hdr_val[slot] = (val != NULL && val[0] != '\0') ? val : NULL;
+}
+
 esp_err_t http_get_keepalive_t(int slot, const char *url,
                                char *buf, size_t buf_size, size_t *out_len,
                                int timeout_ms)
@@ -206,6 +218,13 @@ retry_fresh:
         }
     } else {
         esp_http_client_set_url(s_ka_client[slot], url);
+    }
+    if (s_ka_hdr_key[slot] != NULL) {
+        if (s_ka_hdr_val[slot] != NULL) {
+            esp_http_client_set_header(s_ka_client[slot], s_ka_hdr_key[slot], s_ka_hdr_val[slot]);
+        } else {
+            esp_http_client_delete_header(s_ka_client[slot], s_ka_hdr_key[slot]);
+        }
     }
 
     esp_err_t err = esp_http_client_perform(s_ka_client[slot]);
