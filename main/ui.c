@@ -3095,9 +3095,14 @@ static bool radar_place(double lat, double lon, float dist_km,
     return true;
 }
 
-static lv_obj_t *s_x_asp_line[MAX_AIRSPACES];
-static lv_obj_t *s_x_asp_lbl[MAX_AIRSPACES];
-static lv_point_t (*s_x_asp_pts)[MAX_ASP_POINTS + 1];
+/* airspace outlines, drawn the same way on the radar and the screensaver */
+typedef struct {
+    lv_obj_t   *line[MAX_AIRSPACES];
+    lv_obj_t   *lbl[MAX_AIRSPACES];
+    lv_point_t (*pts)[MAX_ASP_POINTS + 1];
+} asp_layer_t;
+
+static asp_layer_t s_asp_radar, s_asp_amb;
 
 static lv_color_t airspace_color(int type)
 {
@@ -3109,77 +3114,109 @@ static lv_color_t airspace_color(int type)
     }
 }
 
-static void render_airspaces(bool map_mode)
+static void asp_layer_hide(asp_layer_t *ly)
 {
-    int n = map_mode ? airspace_count() : 0;
-    if (n > 0 && s_x_asp_pts == NULL) {
-        s_x_asp_pts = heap_caps_calloc(MAX_AIRSPACES,
-                                       sizeof(*s_x_asp_pts),
-                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (s_x_asp_pts == NULL) {
+    for (int i = 0; i < MAX_AIRSPACES; i++) {
+        if (ly->line[i] != NULL) {
+            lv_obj_add_flag(ly->line[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(ly->lbl[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
+/* parent: panel to draw on; base: its map image, outlines sit right above
+ * it so planes and labels stay on top; proj: lat/lon -> parent pixels */
+static void asp_layer_draw(asp_layer_t *ly, lv_obj_t *parent, lv_obj_t *base,
+                           void (*proj)(double, double, int *, int *), int w, int h)
+{
+    int n = airspace_count();
+    if (n == 0) {
+        asp_layer_hide(ly);
+        return;
+    }
+    if (ly->pts == NULL) {
+        ly->pts = heap_caps_calloc(MAX_AIRSPACES, sizeof(*ly->pts),
+                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (ly->pts == NULL) {
             return;
         }
     }
     uint32_t labelled[MAX_AIRSPACES];   /* one label per airspace, not per piece */
     int n_labelled = 0;
     for (int i = 0; i < MAX_AIRSPACES; i++) {
-        bool show = i < n;
-        const airspace_t *a = show ? airspace_get(i) : NULL;
+        const airspace_t *a = i < n ? airspace_get(i) : NULL;
         if (a == NULL) {
-            if (s_x_asp_line[i] != NULL) {
-                lv_obj_add_flag(s_x_asp_line[i], LV_OBJ_FLAG_HIDDEN);
-                lv_obj_add_flag(s_x_asp_lbl[i], LV_OBJ_FLAG_HIDDEN);
+            if (ly->line[i] != NULL) {
+                lv_obj_add_flag(ly->line[i], LV_OBJ_FLAG_HIDDEN);
+                lv_obj_add_flag(ly->lbl[i], LV_OBJ_FLAG_HIDDEN);
             }
             continue;
         }
-        if (s_x_asp_line[i] == NULL) {
-            s_x_asp_line[i] = lv_line_create(s_radar_panel);
-            lv_obj_set_style_line_width(s_x_asp_line[i], 1, 0);
-            lv_obj_set_style_line_dash_width(s_x_asp_line[i], 4, 0);
-            lv_obj_set_style_line_dash_gap(s_x_asp_line[i], 4, 0);
-            lv_obj_set_style_line_opa(s_x_asp_line[i], LV_OPA_70, 0);
-            lv_obj_clear_flag(s_x_asp_line[i], LV_OBJ_FLAG_CLICKABLE);
-            s_x_asp_lbl[i] = extra_lbl(lv_color_white());
+        if (ly->line[i] == NULL) {
+            ly->line[i] = lv_line_create(parent);
+            lv_obj_set_style_line_width(ly->line[i], 1, 0);
+            lv_obj_set_style_line_dash_width(ly->line[i], 4, 0);
+            lv_obj_set_style_line_dash_gap(ly->line[i], 4, 0);
+            lv_obj_set_style_line_opa(ly->line[i], LV_OPA_70, 0);
+            lv_obj_clear_flag(ly->line[i], LV_OBJ_FLAG_CLICKABLE);
+            ly->lbl[i] = lv_label_create(parent);
+            lv_obj_set_style_text_font(ly->lbl[i], UIFONT(&font_pl_14, &font_pl_8), 0);
+            lv_obj_clear_flag(ly->lbl[i], LV_OBJ_FLAG_CLICKABLE);
+            if (base != NULL) {
+                int32_t at = (int32_t)lv_obj_get_index(base) + 1;
+                lv_obj_move_to_index(ly->lbl[i], at);
+                lv_obj_move_to_index(ly->line[i], at);
+            }
         }
         lv_color_t col = airspace_color(a->type);
-        lv_obj_set_style_line_color(s_x_asp_line[i], col, 0);
-        lv_obj_set_style_text_color(s_x_asp_lbl[i], col, 0);
-        int m = 0, lx = 0, ly = 0;
+        lv_obj_set_style_line_color(ly->line[i], col, 0);
+        lv_obj_set_style_text_color(ly->lbl[i], col, 0);
+        int m = 0, lx = 0, ly0 = 0;
         for (int k = 0; k < a->n_points; k++) {
             int x, y;
-            radar_project(a->lat[k], a->lon[k], &x, &y);
+            proj(a->lat[k], a->lon[k], &x, &y);
             /* keep coordinates sane for lvgl even when far off screen */
             if (x < -2000) x = -2000;
             if (x > 2000) x = 2000;
             if (y < -2000) y = -2000;
             if (y > 2000) y = 2000;
-            s_x_asp_pts[i][m].x = (lv_coord_t)x;
-            s_x_asp_pts[i][m].y = (lv_coord_t)y;
+            ly->pts[i][m].x = (lv_coord_t)x;
+            ly->pts[i][m].y = (lv_coord_t)y;
             if (m == 0) {
                 lx = x;
-                ly = y;
+                ly0 = y;
             }
             m++;
         }
         if (a->closed) {
-            s_x_asp_pts[i][m] = s_x_asp_pts[i][0];
+            ly->pts[i][m] = ly->pts[i][0];
             m++;
         }
-        lv_line_set_points(s_x_asp_line[i], s_x_asp_pts[i], m);
-        lv_obj_clear_flag(s_x_asp_line[i], LV_OBJ_FLAG_HIDDEN);
+        lv_line_set_points(ly->line[i], ly->pts[i], m);
+        lv_obj_clear_flag(ly->line[i], LV_OBJ_FLAG_HIDDEN);
         bool seen = false;
         for (int k = 0; k < n_labelled; k++) {
             seen |= labelled[k] == a->id;
         }
-        if (!seen && lx >= 0 && lx <= RADAR_W - 40 && ly >= 8 && ly <= RADAR_H - 20) {
+        if (!seen && lx >= 0 && lx <= w - 40 && ly0 >= 8 && ly0 <= h - 20) {
             labelled[n_labelled++] = a->id;
-            lv_label_set_text(s_x_asp_lbl[i], a->tag);
-            lv_obj_set_pos(s_x_asp_lbl[i], lx + UISX(3), ly - UISY(16));
-            lv_obj_clear_flag(s_x_asp_lbl[i], LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(ly->lbl[i], a->tag);
+            lv_obj_set_pos(ly->lbl[i], lx + UISX(3), ly0 - UISY(16));
+            lv_obj_clear_flag(ly->lbl[i], LV_OBJ_FLAG_HIDDEN);
         } else {
-            lv_obj_add_flag(s_x_asp_lbl[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(ly->lbl[i], LV_OBJ_FLAG_HIDDEN);
         }
     }
+}
+
+static void render_airspaces(bool map_mode)
+{
+    if (!map_mode) {
+        asp_layer_hide(&s_asp_radar);
+        return;
+    }
+    asp_layer_draw(&s_asp_radar, s_radar_panel, s_radar_img, radar_project,
+                   RADAR_W, RADAR_H);
 }
 
 static void grp_pop_close_cb(lv_event_t *e)
@@ -4016,6 +4053,14 @@ static void amb_proj(double lat, double lon, lv_coord_t *x, lv_coord_t *y)
                       ((90.0 - lat) / 180.0 - 0.5) * 400.0 * k);
 }
 
+static void amb_proj_i(double lat, double lon, int *x, int *y)
+{
+    lv_coord_t xx, yy;
+    amb_proj(lat, lon, &xx, &yy);
+    *x = xx;
+    *y = yy;
+}
+
 static void amb_spawn_tiles(void)
 {
     if (!s_home_ok || s_amb_busy) {
@@ -4089,6 +4134,11 @@ static void render_ambient(void)
             lv_obj_set_pos(s_amb_home, hx - UISX(4), hy - UISY(4));
             lv_obj_clear_flag(s_amb_home, LV_OBJ_FLAG_HIDDEN);
         }
+    }
+    if (s_amb_view_ok && settings_get()->airspace_amb) {
+        asp_layer_draw(&s_asp_amb, s_amb, s_amb_img, amb_proj_i, SCR_W, SCR_H);
+    } else {
+        asp_layer_hide(&s_asp_amb);
     }
     /* Clickable 3-letter airport tags over runway-backed airports */
     if (s_amb_view_ok && s_home_ok) {
@@ -4409,6 +4459,8 @@ static void amb_close(void)
         memset(s_amb_trails, 0, sizeof(s_amb_trails));
         memset(s_amb_trail_gfx, 0, sizeof(s_amb_trail_gfx));
         memset(s_amb_trail_n, 0, sizeof(s_amb_trail_n));
+        memset(s_asp_amb.line, 0, sizeof(s_asp_amb.line));
+        memset(s_asp_amb.lbl, 0, sizeof(s_asp_amb.lbl));
         /* The canvas is boot-allocated and permanent: freeing it under
          * pressure used to guarantee the re-allocation would fail later
          * in a fragmented PSRAM (the 7B's forever-dark screensaver). */

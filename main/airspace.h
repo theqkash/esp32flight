@@ -28,4 +28,6 @@ typedef struct {
 void airspace_poll(double home_lat, double home_lon);
 
 int  airspace_count(void);
+/* bumps whenever a new set of outlines is stored (web panel refetch) */
+int  airspace_version(void);
 const airspace_t *airspace_get(int idx);

@@ -49,6 +49,8 @@ static void set_defaults(void)
     s_settings.wake_radius_nm = 5;
     s_settings.wide_traffic = true;
     s_settings.map_airports = true;
+    s_settings.airspace_web = true;
+    s_settings.airspace_amb = false;
 }
 
 void settings_load(void)

@@ -4,10 +4,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "sdkconfig.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "geo_math.h"
 #include "http_util.h"
 #include "settings.h"
@@ -36,6 +39,11 @@ static double s_try_lat = 999, s_try_lon = 999;
 static int64_t s_last_try = -RETRY_US;
 static char s_try_key[64];
 static bool s_ok;             /* last fetch for s_try location and key succeeded */
+static double s_try_km;       /* reach of the stored set */
+static int64_t s_fetched;     /* epoch seconds of the stored set, 0 unknown */
+static bool s_cache_tried;
+static volatile bool s_busy;  /* a fetch task is running */
+static int s_version;
 
 /* ---------- which airspaces, and their labels ---------- */
 
@@ -637,16 +645,277 @@ static int tiles_for(double lat, double lon, double max_km, int z, tile_xy_t *ou
     return n;
 }
 
+/* ---------- stored copy: airspace hardly ever changes, so a restart
+ * reuses the last set instead of downloading it again. On the device it
+ * goes to NVS in a compact form: the assets partition is mostly full
+ * of map tiles and logos, and SPIFFS refuses writes (after seconds of
+ * garbage collection that freeze the screen) once it is that crowded. */
+
+#define CACHE_MAGIC    0x33505341u     /* "ASP3" */
+#define CACHE_MAX_AGE  (30LL * 24 * 3600)
+#define CACHE_BUDGET   (12 * 1024)     /* NVS is 24 KB, settings come first */
+#define CACHE_NAME_LEN 24
+
+typedef struct __attribute__((packed)) {
+    uint32_t magic;
+    uint32_t key_hash;
+    uint16_t count;
+    uint16_t size;
+    double   lat, lon;
+    float    max_km;
+    float    step;          /* degrees per stored unit */
+    int64_t  fetched;
+} cache_hdr_t;
+
+typedef struct __attribute__((packed)) {
+    uint32_t id;
+    uint8_t  type, closed, n;
+    char     tag[8];
+    char     name[CACHE_NAME_LEN];
+} cache_rec_t;
+
+static uint32_t key_hash(const char *key)
+{
+    pb_t k = { (const uint8_t *)key, (const uint8_t *)key + strlen(key) };
+    return fnv1a(k);
+}
+
+static int64_t now_epoch(void)
+{
+    time_t t = time(NULL);
+    return t > 1700000000 ? (int64_t)t : 0;   /* 0 until the clock is set */
+}
+
+/* indexes of the points kept when a piece is thinned to m (ends kept) */
+static int keep_idx(int j, int n, int m, bool closed)
+{
+    if (m >= n) return j;
+    return closed ? (int)((long)j * n / m) : (int)((long)j * (n - 1) / (m - 1));
+}
+
+/* Encode the current set into buf; thins the outlines until it fits. */
+static size_t cache_encode(uint8_t *buf, size_t cap, const char *key,
+                           double lat, double lon, double max_km)
+{
+    float span = 0.0f;
+    for (int i = 0; i < s_count; i++) {
+        for (int k = 0; k < s_asp[i].n_points; k++) {
+            span = fmaxf(span, fabsf(s_asp[i].lat[k] - (float)lat));
+            span = fmaxf(span, fabsf(s_asp[i].lon[k] - (float)lon));
+        }
+    }
+    float step = span / 32000.0f + 1e-6f;
+    for (int maxp = MAX_ASP_POINTS; maxp >= 4; maxp /= 2) {
+        size_t o = sizeof(cache_hdr_t);
+        bool fits = true;
+        for (int i = 0; i < s_count && fits; i++) {
+            const airspace_t *a = &s_asp[i];
+            int m = a->n_points < maxp ? a->n_points : maxp;
+            if (o + sizeof(cache_rec_t) + (size_t)m * 4 > cap) {
+                fits = false;
+                break;
+            }
+            cache_rec_t r = { .id = a->id, .type = (uint8_t)a->type,
+                              .closed = a->closed, .n = (uint8_t)m };
+            strlcpy(r.tag, a->tag, sizeof(r.tag));
+            strlcpy(r.name, a->name, sizeof(r.name));
+            memcpy(buf + o, &r, sizeof(r));
+            o += sizeof(r);
+            for (int j = 0; j < m; j++) {
+                int k = keep_idx(j, a->n_points, m, a->closed);
+                int16_t d[2] = {
+                    (int16_t)lround((a->lat[k] - lat) / step),
+                    (int16_t)lround((a->lon[k] - lon) / step),
+                };
+                memcpy(buf + o, d, 4);
+                o += 4;
+            }
+        }
+        if (fits) {
+            cache_hdr_t h = {
+                .magic = CACHE_MAGIC, .key_hash = key_hash(key),
+                .count = (uint16_t)s_count, .size = (uint16_t)o,
+                .lat = lat, .lon = lon, .max_km = (float)max_km,
+                .step = step, .fetched = s_fetched,
+            };
+            memcpy(buf, &h, sizeof(h));
+            return o;
+        }
+    }
+    return 0;
+}
+
+static bool cache_decode(const uint8_t *buf, size_t len, const char *key,
+                         double lat, double lon, double max_km)
+{
+    cache_hdr_t h;
+    if (len < sizeof(h)) return false;
+    memcpy(&h, buf, sizeof(h));
+    if (h.magic != CACHE_MAGIC || h.size != len || h.key_hash != key_hash(key) ||
+        h.count == 0 || h.count > MAX_AIRSPACES ||
+        geo_haversine_km(h.lat, h.lon, lat, lon) > 25.0 ||
+        h.max_km + 1.0 < max_km) {
+        return false;
+    }
+    int64_t now = now_epoch();
+    if (now > 0 && h.fetched > 0 && now - h.fetched > CACHE_MAX_AGE) {
+        return false;
+    }
+    size_t o = sizeof(h);
+    s_count = 0;
+    for (int i = 0; i < h.count; i++) {
+        cache_rec_t r;
+        if (o + sizeof(r) > len) return false;
+        memcpy(&r, buf + o, sizeof(r));
+        o += sizeof(r);
+        if (r.n > MAX_ASP_POINTS || o + (size_t)r.n * 4 > len) return false;
+        airspace_t *a = &s_asp[i];
+        memset(a, 0, sizeof(*a));
+        a->id = r.id;
+        a->type = r.type;
+        a->closed = r.closed != 0;
+        a->n_points = r.n;
+        memcpy(a->tag, r.tag, sizeof(r.tag));
+        a->tag[sizeof(a->tag) - 1] = '\0';
+        memcpy(a->name, r.name, sizeof(r.name));
+        a->name[CACHE_NAME_LEN - 1] = '\0';
+        for (int k = 0; k < r.n; k++) {
+            int16_t d[2];
+            memcpy(d, buf + o, 4);
+            o += 4;
+            a->lat[k] = (float)(h.lat + d[0] * (double)h.step);
+            a->lon[k] = (float)(h.lon + d[1] * (double)h.step);
+        }
+    }
+    s_count = h.count;
+    s_try_lat = h.lat;
+    s_try_lon = h.lon;
+    s_try_km = h.max_km;
+    s_fetched = h.fetched;
+    return true;
+}
+
+#ifdef APKFLIGHT
+#ifndef CACHE_PATH
+#define CACHE_PATH "/assets/airspace.bin"
+#endif
+
+static bool cache_write(const uint8_t *buf, size_t len)
+{
+    FILE *f = fopen(CACHE_PATH, "wb");
+    if (f == NULL) return false;
+    bool ok = fwrite(buf, 1, len, f) == len;
+    fclose(f);
+    return ok;
+}
+
+static size_t cache_read(uint8_t *buf, size_t cap)
+{
+    FILE *f = fopen(CACHE_PATH, "rb");
+    if (f == NULL) return 0;
+    size_t n = fread(buf, 1, cap, f);
+    fclose(f);
+    return n;
+}
+#else
+#include "nvs.h"
+#define CACHE_NS  "airspace"
+#define CACHE_KEY "set"
+
+static bool cache_write(const uint8_t *buf, size_t len)
+{
+    nvs_handle_t h;
+    if (nvs_open(CACHE_NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    size_t old = 0;
+    nvs_get_blob(h, CACHE_KEY, NULL, &old);
+    /* settings must always find room: keep 6 KB of NVS free after this */
+    nvs_stats_t st;
+    bool room = nvs_get_stats(NULL, &st) == ESP_OK &&
+                (st.free_entries * 32 + old) >= len + 6 * 1024 + 256;
+    bool ok = false;
+    if (room) {
+        ok = nvs_set_blob(h, CACHE_KEY, buf, len) == ESP_OK && nvs_commit(h) == ESP_OK;
+    }
+    nvs_close(h);
+    return ok;
+}
+
+static size_t cache_read(uint8_t *buf, size_t cap)
+{
+    nvs_handle_t h;
+    if (nvs_open(CACHE_NS, NVS_READONLY, &h) != ESP_OK) return 0;
+    size_t n = cap;
+    if (nvs_get_blob(h, CACHE_KEY, buf, &n) != ESP_OK) n = 0;
+    nvs_close(h);
+    return n;
+}
+#endif
+
+static void cache_save(const char *key, double lat, double lon, double max_km)
+{
+    uint8_t *buf = heap_caps_malloc(CACHE_BUDGET, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (buf == NULL) return;
+    size_t len = cache_encode(buf, CACHE_BUDGET, key, lat, lon, max_km);
+    if (len > 0 && cache_write(buf, len)) {
+        ESP_LOGI(TAG, "outlines kept for the next start (%u bytes)", (unsigned)len);
+    } else {
+        ESP_LOGI(TAG, "outlines not kept (no room), the next start downloads them");
+    }
+    heap_caps_free(buf);
+}
+
+static void cache_load(const char *key, double lat, double lon, double max_km)
+{
+    uint8_t *buf = heap_caps_malloc(CACHE_BUDGET, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (buf == NULL) return;
+    size_t len = cache_read(buf, CACHE_BUDGET);
+    if (len > 0 && cache_decode(buf, len, key, lat, lon, max_km)) {
+        s_version++;
+        s_ok = true;
+        strlcpy(s_try_key, key, sizeof(s_try_key));
+        ESP_LOGI(TAG, "%d airspace outlines from the stored copy", s_count);
+    } else if (len > 0) {
+        s_count = 0;
+        ESP_LOGI(TAG, "stored outlines not usable (other place, key or radius, or old)");
+    }
+    heap_caps_free(buf);
+}
+
+static void fetch_task(void *arg);
+
 void airspace_poll(double home_lat, double home_lon)
 {
     const settings_t *cfg = settings_get();
     if (!cfg->airspace_enabled || cfg->openaip_key[0] == '\0') {
         s_count = 0;
+        s_ok = false;            /* switched back on: reload from flash */
+        s_cache_tried = false;
         return;
+    }
+    double max_km = (double)cfg->radius_nm * 1.852 * 1.5;
+    if (max_km < 80.0) {
+        max_km = 80.0;
+    }
+    if (max_km > 250.0) {
+        max_km = 250.0;
+    }
+    if (s_asp == NULL) {
+        s_asp = heap_caps_calloc(MAX_AIRSPACES, sizeof(airspace_t),
+                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (s_asp == NULL) {
+            return;
+        }
+    }
+    if (!s_cache_tried) {
+        s_cache_tried = true;
+        cache_load(cfg->openaip_key, home_lat, home_lon, max_km);
     }
     bool moved = geo_haversine_km(s_try_lat, s_try_lon, home_lat, home_lon) > 25.0;
     bool rekeyed = strcmp(s_try_key, cfg->openaip_key) != 0;
-    if (s_ok && !moved && !rekeyed) {
+    bool wider = max_km > s_try_km + 1.0;
+    int64_t now_s = now_epoch();
+    bool old = now_s > 0 && s_fetched > 0 && now_s - s_fetched > CACHE_MAX_AGE;
+    if (s_ok && !moved && !rekeyed && !wider && !old) {
         return;
     }
     /* after a failed attempt wait out the retry window, even for a new key:
@@ -655,18 +924,29 @@ void airspace_poll(double home_lat, double home_lon)
     if (now - s_last_try < RETRY_US) {
         return;
     }
+    if (s_busy) {
+        return;
+    }
     s_last_try = now;
     s_try_lat = home_lat;
     s_try_lon = home_lon;
     strlcpy(s_try_key, cfg->openaip_key, sizeof(s_try_key));
+    s_try_km = max_km;
+    s_ok = true;   /* in flight: no new start until the task reports */
+    /* the tile downloads take 10-20 s on an S3: off the flight cycle */
+    s_busy = true;
+    if (xTaskCreate(fetch_task, "airspace", 8192, NULL, 3, NULL) != pdPASS) {
+        ESP_LOGW(TAG, "no memory for the airspace task, retry in 30 min");
+        s_busy = false;
+        s_ok = false;
+    }
+}
 
-    double max_km = (double)cfg->radius_nm * 1.852 * 1.5;
-    if (max_km < 80.0) {
-        max_km = 80.0;
-    }
-    if (max_km > 250.0) {
-        max_km = 250.0;
-    }
+static void fetch_task(void *arg)
+{
+    (void)arg;
+    double home_lat = s_try_lat, home_lon = s_try_lon, max_km = s_try_km;
+    const char *key = s_try_key;
 
     /* finest zoom that covers the area in at most MAX_TILES tiles */
     tile_xy_t tiles[MAX_TILES];
@@ -682,13 +962,6 @@ void airspace_poll(double home_lat, double home_lon)
         nt = MAX_TILES;   /* far north with a huge radius: the first ones */
     }
 
-    if (s_asp == NULL) {
-        s_asp = heap_caps_calloc(MAX_AIRSPACES, sizeof(airspace_t),
-                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (s_asp == NULL) {
-            return;
-        }
-    }
     const uint32_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     uint8_t *buf = heap_caps_malloc(LAYER_BUF, caps);
     asp_cand_t *cands = heap_caps_calloc(MAX_AIRSPACES, sizeof(asp_cand_t), caps);
@@ -696,8 +969,10 @@ void airspace_poll(double home_lat, double home_lon)
     int32_t *ring = heap_caps_malloc(RING_CAP * 2 * sizeof(int32_t), caps);
     float *piece = heap_caps_malloc(RING_CAP * 2 * sizeof(float), caps);
     int cand_n = 0, tiles_ok = 0;
+    int64_t t0 = esp_timer_get_time();
     if (buf == NULL || cands == NULL || vals == NULL || ring == NULL || piece == NULL) {
         ESP_LOGW(TAG, "no memory for airspace tiles");
+        s_ok = false;   /* retry after the window */
         goto out;
     }
 
@@ -710,7 +985,7 @@ void airspace_poll(double home_lat, double home_lon)
         char url[128];
         snprintf(url, sizeof(url), TILE_URL, z, tiles[i].x, tiles[i].y);
         grab_t gr = { .buf = buf, .cap = LAYER_BUF };
-        esp_err_t err = http_get_stream(url, "x-openaip-api-key", cfg->openaip_key,
+        esp_err_t err = http_get_stream(url, "x-openaip-api-key", key,
                                         grab_cb, &gr, 15000);
         if (gr.too_big) {
             ESP_LOGW(TAG, "tile %d/%d/%d: airspace layer over %u KB, skipped",
@@ -735,13 +1010,19 @@ void airspace_poll(double home_lat, double home_lon)
             s_asp[i] = cands[i].asp;
         }
         s_count = cand_n;
-        ESP_LOGI(TAG, "%d airspace outlines from %d/%d tiles (z%d, within %.0f km)",
-                 cand_n, tiles_ok, nt, z, max_km);
+        s_version++;
+        ESP_LOGI(TAG, "%d airspace outlines from %d/%d tiles (z%d, within %.0f km) in %d ms",
+                 cand_n, tiles_ok, nt, z, max_km,
+                 (int)((esp_timer_get_time() - t0) / 1000));
     } else {
         ESP_LOGW(TAG, "airspace tiles failed (bad key or offline), retry in 30 min");
     }
     /* a partial result shows, and is redone after the retry window */
     s_ok = tiles_ok == nt;
+    if (s_ok) {
+        s_fetched = now_epoch();
+        cache_save(key, home_lat, home_lon, max_km);
+    }
 
 out:
     heap_caps_free(buf);
@@ -749,11 +1030,18 @@ out:
     heap_caps_free(vals);
     heap_caps_free(ring);
     heap_caps_free(piece);
+    s_busy = false;
+    vTaskDelete(NULL);
 }
 
 int airspace_count(void)
 {
     return s_count;
+}
+
+int airspace_version(void)
+{
+    return s_count > 0 ? s_version : 0;
 }
 
 const airspace_t *airspace_get(int idx)

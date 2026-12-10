@@ -24,6 +24,7 @@
 #include "faflight.h"
 #include "input_ctl.h"
 #include "airports.h"
+#include "airspace.h"
 #include "ui.h"
 #include "ui_settings.h"
 #include "flight_model.h"
@@ -73,6 +74,7 @@ static const char INDEX_HTML[] =
 "<!doctype html><html><head><meta charset='utf-8'>"
 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
 "<title>esp32flight</title>"
+"<link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='12 12 84 84'><rect x='12' y='12' width='84' height='84' fill='%230B1612'/><path fill='%234FD69C' fill-opacity='.28' d='M54,54L54,24A30,30 0 0,1 75.21,32.79Z'/><circle cx='54' cy='54' r='30' fill='none' stroke='%234FD69C' stroke-width='2.4'/><circle cx='54' cy='54' r='15' fill='none' stroke='%234FD69C' stroke-opacity='.55' stroke-width='1.6'/><path stroke='%234FD69C' stroke-opacity='.35' stroke-width='1.2' d='M54,24L54,84M24,54L84,54'/><path fill='%23E8F1ED' transform='rotate(45 54 54)' d='M54,34C55.4,34 56.2,35.6 56.2,37.4L56.2,48L71,56.5L71,59.5L56.2,55.2L56.2,65.5L60.5,68.7L60.5,71L54,69.2L47.5,71L47.5,68.7L51.8,65.5L51.8,55.2L37,59.5L37,56.5L51.8,48L51.8,37.4C51.8,35.6 52.6,34 54,34Z'/></svg>\">"
 "<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'>"
 "<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>"
 "<style>"
@@ -93,6 +95,7 @@ static const char INDEX_HTML[] =
 "h1 .mark{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--acc),var(--acc2));"
 "color:var(--accink);font-size:16px;margin-right:2px;vertical-align:-6px}"
 "h1 .mark i{display:inline-block;transform:rotate(-45deg);font-style:normal}"
+"h1 .mark{background:none;overflow:hidden}h1 .mark svg{width:100%;height:100%;display:block}"
 "#hdr{font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52vw}"
 ".wrap{max-width:1240px;margin:0 auto;padding:18px 20px 90px}"
 ".dim{color:var(--dim);font-size:14px}"
@@ -161,7 +164,7 @@ static const char INDEX_HTML[] =
 ".leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--card);color:var(--text)}"
 "@media (max-width:720px){.topin{padding:10px 14px}.wrap{padding:14px 14px 90px}.tabs{margin-left:0;width:100%}.tab{flex:1;padding:7px 6px}#hdr{max-width:100%}}"
 "</style></head><body>"
-"<div class='top'><div class='topin'><div class='brand'><h1><span class='mark'><i>\xe2\x9c\x88</i></span> esp32flight <small id='ver' style='font-size:12px;color:var(--acc)'></small></h1>"
+"<div class='top'><div class='topin'><div class='brand'><h1><span class='mark'><svg xmlns='http://www.w3.org/2000/svg' viewBox='12 12 84 84'><rect x='12' y='12' width='84' height='84' fill='#0B1612'/><path fill='#4FD69C' fill-opacity='.28' d='M54,54L54,24A30,30 0 0,1 75.21,32.79Z'/><circle cx='54' cy='54' r='30' fill='none' stroke='#4FD69C' stroke-width='2.4'/><circle cx='54' cy='54' r='15' fill='none' stroke='#4FD69C' stroke-opacity='.55' stroke-width='1.6'/><path stroke='#4FD69C' stroke-opacity='.35' stroke-width='1.2' d='M54,24L54,84M24,54L84,54'/><path fill='#E8F1ED' transform='rotate(45 54 54)' d='M54,34C55.4,34 56.2,35.6 56.2,37.4L56.2,48L71,56.5L71,59.5L56.2,55.2L56.2,65.5L60.5,68.7L60.5,71L54,69.2L47.5,71L47.5,68.7L51.8,65.5L51.8,55.2L37,59.5L37,56.5L51.8,48L51.8,37.4C51.8,35.6 52.6,34 54,34Z'/></svg></span> esp32flight <small id='ver' style='font-size:12px;color:var(--acc)'></small></h1>"
 "<div id='hdr'>loading...</div></div>"
 "<div class='tabs'>"
 "<button class='tab on' id='tb_live' onclick=\"showTab('live')\">Live</button>"
@@ -262,6 +265,10 @@ static const char INDEX_HTML[] =
 "<div class='cfgcard'><h4>Layers and extra objects</h4><div class='grid2'>"
 "<div><label>Airspace zones (openAIP)</label><select id='c_airspace_enabled'><option value='0'>off</option><option value='1'>on</option></select>"
 "<div class='help'>CTR, TMA and danger zone outlines on the radar map. Needs an openAIP key (Integrations).</div></div>"
+"<div><label>Airspace on this map</label><select id='c_airspace_web'><option value='1'>on (default)</option><option value='0'>off</option></select>"
+"<div class='help'>Draws the airspace outlines on the web panel map too (when airspace zones are on).</div></div>"
+"<div><label>Airspace on screensaver</label><select id='c_airspace_amb'><option value='0'>off (default)</option><option value='1'>on</option></select>"
+"<div class='help'>Draws them on the sky map screensaver as well.</div></div>"
 "<div><label>ISS on the radar</label><select id='c_iss_enabled'><option value='0'>off</option><option value='1'>on</option></select>"
 "<div class='help'>The Space Station as a radar object when its track crosses your area, with an above-horizon indicator.</div></div>"
 "<div><label>Weather balloons (SondeHub)</label><select id='c_sonde_enabled'><option value='0'>off</option><option value='1'>on</option></select>"
@@ -443,7 +450,15 @@ static const char INDEX_HTML[] =
 "else if(f.spr===6)b=`<circle cx='5.5' cy='5.5' r='3.4' fill='${c}'/><circle cx='18.5' cy='5.5' r='3.4' fill='${c}'/><circle cx='5.5' cy='18.5' r='3.4' fill='${c}'/><circle cx='18.5' cy='18.5' r='3.4' fill='${c}'/><rect x='9' y='9' width='6' height='6' rx='1.5' fill='${c}'/>`;"
 "else b=`<path d='${f.spr===4?GLIDP:PLANEP}' fill='${c}'/>`;"
 "return[`<svg width='${s}' height='${s}' viewBox='0 0 24 24' style='transform:rotate(${rot}deg);filter:drop-shadow(0 0 2px #000)'>${b}</svg>`,s];}"
+"let aspL=null,aspVer=0;"
+"function aspCol(t){return t===4||t===36?'#e06666':[7,26,13,14].includes(t)?'#6fa8dc':'#e6b34d';}"
+"function loadAsp(v){aspVer=v;if(!aspL)aspL=L.layerGroup().addTo(map);aspL.clearLayers();if(!v)return;"
+"fetch('/api/airspace').then(r=>r.json()).then(a=>{if(aspVer!==v)return;a.forEach(s=>{"
+"const o={color:aspCol(s.ty),weight:1.5,dashArray:'5 4',opacity:.85,fill:false};"
+"(s.c?L.polygon(s.p,o):L.polyline(s.p,o)).bindTooltip(`${s.n} (${s.t})`,{sticky:true}).addTo(aspL);});})"
+".catch(()=>{aspVer=-1;});}"
 "function drawMap(d){if(!d.lat)return;ensureMap(d.lat,d.lon,d.radius_km||100);"
+"if(map&&(d.asp_ver||0)!==aspVer)loadAsp(d.asp_ver||0);"
 "if(!layer)return;redraw=true;layer.clearLayers();mks={};"
 "(d.flights||[]).forEach(f=>{if(f.lat===undefined)return;"
 "const[ih,s]=icoHtml(f);"
@@ -631,6 +646,8 @@ static const char INDEX_HTML[] =
 "c.map_airports=document.getElementById('c_map_airports').value==='1';"
 "c.sat_enabled=document.getElementById('c_sat_enabled').value==='1';"
 "c.aurora_enabled=document.getElementById('c_aurora_enabled').value==='1';"
+"c.airspace_web=document.getElementById('c_airspace_web').value==='1';"
+"c.airspace_amb=document.getElementById('c_airspace_amb').value==='1';"
 "c.map_light=document.getElementById('c_map_light').value==='1';"
 "c.retro_map=document.getElementById('c_retro_map').value==='1';"
 "c.smooth_motion=document.getElementById('c_smooth_motion').value==='1';"
@@ -802,6 +819,8 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "map_airports", c->map_airports);
     cJSON_AddBoolToObject(root, "sat_enabled", c->sat_enabled);
     cJSON_AddBoolToObject(root, "aurora_enabled", c->aurora_enabled);
+    cJSON_AddBoolToObject(root, "airspace_web", c->airspace_web);
+    cJSON_AddBoolToObject(root, "airspace_amb", c->airspace_amb);
     cJSON_AddStringToObject(root, "apl_key", c->apl_key);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     {
@@ -927,6 +946,8 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "map_airports", c->map_airports);
     cJSON_AddBoolToObject(root, "sat_enabled", c->sat_enabled);
     cJSON_AddBoolToObject(root, "aurora_enabled", c->aurora_enabled);
+    cJSON_AddBoolToObject(root, "airspace_web", c->airspace_web);
+    cJSON_AddBoolToObject(root, "airspace_amb", c->airspace_amb);
     cJSON_AddStringToObject(root, "apl_key", c->apl_key);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     cJSON_AddNumberToObject(root, "fa_limit", c->fa_limit);
@@ -1043,6 +1064,12 @@ static esp_err_t config_post(httpd_req_t *req)
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "aurora_enabled")))) {
         c->aurora_enabled = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "airspace_web")))) {
+        c->airspace_web = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "airspace_amb")))) {
+        c->airspace_amb = cJSON_IsTrue(j);
     }
     set_str_field(root, "apl_key", c->apl_key, sizeof(c->apl_key));
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "clock_12h")))) {
@@ -1265,6 +1292,50 @@ static esp_err_t log_get(httpd_req_t *req)
         }
         fclose(f);
     }
+    httpd_resp_send_chunk(req, NULL, 0);
+    return ESP_OK;
+}
+
+/* Airspace outlines for the panel map, streamed piece by piece:
+ * [{"t":"CTR D","n":"NAME","ty":4,"c":1,"p":[[lat,lon],...]},...] */
+static esp_err_t airspace_api_get(httpd_req_t *req)
+{
+    AUTH_GUARD(req);
+    httpd_resp_set_type(req, "application/json");
+    char *buf = malloc(2048);
+    if (buf == NULL) {
+        return httpd_resp_send(req, "[]", 2);
+    }
+    httpd_resp_send_chunk(req, "[", 1);
+    int n = airspace_count();
+    for (int i = 0; i < n; i++) {
+        const airspace_t *a = airspace_get(i);
+        if (a == NULL) {
+            break;
+        }
+        char name[48];
+        size_t o = 0;
+        for (const char *c = a->name; *c && o < sizeof(name) - 2; c++) {
+            if (*c == '"' || *c == '\\') {
+                name[o++] = '\\';
+            }
+            name[o++] = (unsigned char)*c < 0x20 ? ' ' : *c;
+        }
+        name[o] = '\0';
+        int len = snprintf(buf, 2048, "%s{\"t\":\"%s\",\"n\":\"%s\",\"ty\":%d,\"c\":%d,\"p\":[",
+                           i ? "," : "", a->tag, name, a->type, a->closed ? 1 : 0);
+        for (int k = 0; k < a->n_points && len < 2000; k++) {
+            len += snprintf(buf + len, 2048 - len, "%s[%.4f,%.4f]", k ? "," : "",
+                            a->lat[k], a->lon[k]);
+        }
+        len += snprintf(buf + len, 2048 - len, "]}");
+        if (httpd_resp_send_chunk(req, buf, len) != ESP_OK) {
+            free(buf);
+            return ESP_OK;
+        }
+    }
+    free(buf);
+    httpd_resp_send_chunk(req, "]", 1);
     httpd_resp_send_chunk(req, NULL, 0);
     return ESP_OK;
 }
@@ -1662,6 +1733,7 @@ void web_server_start(void)
         { .uri = "/api/backup", .method = HTTP_GET, .handler = backup_get },
         { .uri = "/api/log", .method = HTTP_GET, .handler = log_get },
         { .uri = "/api/alerts", .method = HTTP_GET, .handler = alerts_get },
+        { .uri = "/api/airspace", .method = HTTP_GET, .handler = airspace_api_get },
         { .uri = "/screen.bmp", .method = HTTP_GET, .handler = screen_get },
 #ifndef APKFLIGHT
         { .uri = "/view", .method = HTTP_GET, .handler = view_get },

@@ -92,6 +92,8 @@ typedef struct {
     bool    sat_enabled;      /* naked-eye satellites (CelesTrak + on-device SGP4), pass pushes */
     bool    aurora_enabled;   /* planetary K index (NOAA SWPC) and the aurora push */
     char    apl_key[64];      /* airplanes.live API key (feeders), empty = source skipped */
+    bool    airspace_web;     /* airspace outlines also on the web panel map */
+    bool    airspace_amb;     /* airspace outlines also on the sky screensaver */
 } settings_t;
 
 /* Load from NVS (menuconfig values as first-boot defaults). Call once at

@@ -101,6 +101,8 @@ void settings_load(void)
     s_settings.sat_enabled = false;
     s_settings.aurora_enabled = false;
     s_settings.apl_key[0] = '\0';
+    s_settings.airspace_web = true;
+    s_settings.airspace_amb = false;
     memset(s_settings.fav_name, 0, sizeof(s_settings.fav_name));
 
     nvs_handle_t h;
@@ -323,6 +325,12 @@ void settings_load(void)
         s_settings.aurora_enabled = b8 != 0;
     }
     get_str(h, "aplkey", s_settings.apl_key, sizeof(s_settings.apl_key));
+    if (nvs_get_u8(h, "aspweb", &b8) == ESP_OK) {
+        s_settings.airspace_web = b8 != 0;
+    }
+    if (nvs_get_u8(h, "aspamb", &b8) == ESP_OK) {
+        s_settings.airspace_amb = b8 != 0;
+    }
     for (int f = 0; f < 3; f++) {
         char key[12], val[64] = "";
         snprintf(key, sizeof(key), "fav%d", f);
@@ -430,6 +438,8 @@ esp_err_t settings_save(void)
     nvs_set_u8(h, "satvis", s_settings.sat_enabled ? 1 : 0);
     nvs_set_u8(h, "aurora", s_settings.aurora_enabled ? 1 : 0);
     nvs_set_str(h, "aplkey", s_settings.apl_key);
+    nvs_set_u8(h, "aspweb", s_settings.airspace_web ? 1 : 0);
+    nvs_set_u8(h, "aspamb", s_settings.airspace_amb ? 1 : 0);
     for (int f = 0; f < 3; f++) {
         char key[12], val[64];
         snprintf(key, sizeof(key), "fav%d", f);

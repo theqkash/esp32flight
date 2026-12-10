@@ -450,6 +450,10 @@ static void publish_web_state(const aircraft_list_t *list, const weather_t *wx,
         }
         cJSON_AddStringToObject(jk, "line", line);
     }
+    if (settings_get()->airspace_enabled && settings_get()->airspace_web &&
+        airspace_version() > 0) {
+        cJSON_AddNumberToObject(root, "asp_ver", airspace_version());
+    }
     sonde_t sondes[MAX_SONDES];
     int n_sondes = extras_get_sondes(sondes, MAX_SONDES);
     if (n_sondes > 0) {

@@ -60,6 +60,8 @@ static lv_obj_t *s_sw_wide;
 static lv_obj_t *s_sw_mapapts;
 static lv_obj_t *s_sw_sat;
 static lv_obj_t *s_sw_aurora;
+static lv_obj_t *s_sw_aspweb;
+static lv_obj_t *s_sw_aspamb;
 static lv_obj_t *s_ta_apl;
 static lv_obj_t *s_slider_bright, *s_sw_clk12, *s_sw_brightctl;
 static lv_obj_t *s_dd_units, *s_dd_metar, *s_sw_cycle, *s_sw_nauto;
@@ -393,6 +395,8 @@ static void save_cb(lv_event_t *e)
     cfg->map_airports = lv_obj_has_state(s_sw_mapapts, LV_STATE_CHECKED);
     cfg->sat_enabled = lv_obj_has_state(s_sw_sat, LV_STATE_CHECKED);
     cfg->aurora_enabled = lv_obj_has_state(s_sw_aurora, LV_STATE_CHECKED);
+    cfg->airspace_web = lv_obj_has_state(s_sw_aspweb, LV_STATE_CHECKED);
+    cfg->airspace_amb = lv_obj_has_state(s_sw_aspamb, LV_STATE_CHECKED);
     cfg->clock_12h = lv_obj_has_state(s_sw_clk12, LV_STATE_CHECKED);
 #ifndef APKFLIGHT
     if (s_slider_bright != NULL) {
@@ -814,10 +818,12 @@ void ui_settings_open(void)
     s_sw_mapapts = add_switch(p, L()->map_airports_lbl, 380, 912, cfg->map_airports);
     s_sw_sat = add_switch(p, L()->sat_lbl, 0, 964, cfg->sat_enabled);
     s_sw_aurora = add_switch(p, L()->aurora_lbl, 380, 964, cfg->aurora_enabled);
+    s_sw_aspweb = add_switch(p, L()->asp_web_lbl, 0, 1016, cfg->airspace_web);
+    s_sw_aspamb = add_switch(p, L()->asp_amb_lbl, 380, 1016, cfg->airspace_amb);
     /* extra bottom scroll margin so the last switch row sits comfortably above the bezel */
     lv_obj_t *flt_pad = lv_obj_create(p);
     lv_obj_set_size(flt_pad, 1, UISY(48));
-    lv_obj_set_pos(flt_pad, 0, UISY(1012));
+    lv_obj_set_pos(flt_pad, 0, UISY(1064));
     lv_obj_set_style_bg_opa(flt_pad, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(flt_pad, 0, 0);
     lv_obj_clear_flag(flt_pad, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);

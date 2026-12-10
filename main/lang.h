@@ -47,6 +47,7 @@ typedef struct {
     const char *trails_lbl;
     const char *wide_traffic_lbl, *map_airports_lbl;
     const char *sat_lbl, *aurora_lbl, *sat_more, *wind_aloft_fmt;
+    const char *asp_web_lbl, *asp_amb_lbl;
     const char *sat_prefix, *rocket_stage;
     const char *lbl_apl, *hint_apl;
     const char *wake_display_lbl, *wake_radius_lbl;
