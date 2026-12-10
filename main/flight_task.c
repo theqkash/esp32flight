@@ -764,7 +764,12 @@ static void flight_task(void *arg)
         /* Fetch wide enough to fill the entire 1024x600 map rectangle (corners
          * are ~2.15x the vertical radius_nm span); services below stay scoped
          * to the configured radius_nm while Radar and Ambient draw full-screen. */
-        int fetch_radius_nm = (int)(radius_nm * 2.15f + 0.99f);
+        /* A wide area over a busy region can outgrow the download buffer
+         * (the reply gets cut and fails to parse); then fall back to the
+         * plain radius for 30 minutes instead of showing an empty sky. */
+        static int64_t s_wide_off_until_ms;
+        bool wide = settings_get()->wide_traffic && tick_ms >= s_wide_off_until_ms;
+        int fetch_radius_nm = wide ? (int)(radius_nm * 2.15f + 0.99f) : radius_nm;
         if (fetch_radius_nm > 250) {
             fetch_radius_nm = 250;
         }
@@ -774,6 +779,14 @@ static void flight_task(void *arg)
         /* Aircraft first: everything else (weather, layers, update check)
          * runs after the fetch + render, so it can never delay positions. */
         esp_err_t err = flight_fetch_nearby(lat, lon, fetch_radius_nm, list);
+        if (err != ESP_OK && fetch_radius_nm > radius_nm) {
+            err = flight_fetch_nearby(lat, lon, radius_nm, list);
+            if (err == ESP_OK) {
+                ESP_LOGW(TAG, "wide fetch (%d nm) failed, %d nm works: wide traffic off for 30 min",
+                         fetch_radius_nm, radius_nm);
+                s_wide_off_until_ms = tick_ms + 30 * 60 * 1000;
+            }
+        }
         /* Track mode (one flight anywhere, e.g. family on board): when it
          * is in the air the screen shows only that flight, otherwise the
          * normal sky with a note in the header. A miss is re-asked once a

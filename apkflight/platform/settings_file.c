@@ -47,6 +47,8 @@ static void set_defaults(void)
     s_settings.view_az_to = 340;
     s_settings.view_min_elev = 3;
     s_settings.wake_radius_nm = 5;
+    s_settings.wide_traffic = true;
+    s_settings.map_airports = true;
 }
 
 void settings_load(void)

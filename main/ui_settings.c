@@ -56,6 +56,8 @@ static lv_obj_t *s_ta_oaip, *s_ta_ais;
 static lv_obj_t *s_ta_carto, *s_ta_tileurl;
 static lv_obj_t *s_sw_route;
 static lv_obj_t *s_sw_trails;
+static lv_obj_t *s_sw_wide;
+static lv_obj_t *s_sw_mapapts;
 static lv_obj_t *s_slider_bright, *s_sw_clk12, *s_sw_brightctl;
 static lv_obj_t *s_dd_units, *s_dd_metar, *s_sw_cycle, *s_sw_nauto;
 static lv_obj_t *s_dd_amb_style;
@@ -384,6 +386,8 @@ static void save_cb(lv_event_t *e)
         if (v >= 0 && v <= 60) cfg->view_min_elev = (int8_t)v;
     }
     cfg->show_trails = lv_obj_has_state(s_sw_trails, LV_STATE_CHECKED);
+    cfg->wide_traffic = lv_obj_has_state(s_sw_wide, LV_STATE_CHECKED);
+    cfg->map_airports = lv_obj_has_state(s_sw_mapapts, LV_STATE_CHECKED);
     cfg->clock_12h = lv_obj_has_state(s_sw_clk12, LV_STATE_CHECKED);
 #ifndef APKFLIGHT
     if (s_slider_bright != NULL) {
@@ -800,10 +804,12 @@ void ui_settings_open(void)
     snprintf(buf, sizeof(buf), "%d", cfg->view_min_elev);
     s_ta_view_elev = add_textarea(p, 640, 844, 100, buf, false);
     s_sw_trails = add_switch(p, L()->trails_lbl, 380, 768, cfg->show_trails);
+    s_sw_wide = add_switch(p, L()->wide_traffic_lbl, 0, 912, cfg->wide_traffic);
+    s_sw_mapapts = add_switch(p, L()->map_airports_lbl, 380, 912, cfg->map_airports);
     /* extra bottom scroll margin so the last switch row sits comfortably above the bezel */
     lv_obj_t *flt_pad = lv_obj_create(p);
     lv_obj_set_size(flt_pad, 1, UISY(48));
-    lv_obj_set_pos(flt_pad, 0, UISY(812));
+    lv_obj_set_pos(flt_pad, 0, UISY(960));
     lv_obj_set_style_bg_opa(flt_pad, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(flt_pad, 0, 0);
     lv_obj_clear_flag(flt_pad, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);

@@ -229,6 +229,10 @@ static const char INDEX_HTML[] =
 "<div class='help'>Origin and destination codes on list rows, cities in the tapped-aircraft bubble.</div></div>"
 "<div><label>Aircraft trails on radar &amp; sky map</label><select id='c_show_trails'><option value='0'>off</option><option value='1'>on</option></select>"
 "<div class='help'>Breadcrumb trails behind all visible aircraft on the radar view and sky-map screensaver.</div></div>"
+"<div><label>Traffic on the whole map</label><select id='c_wide_traffic'><option value='1'>on (default)</option><option value='0'>off</option></select>"
+"<div class='help'>Radar and sky map show planes up to the screen edges, not just inside your radius. Lists, alerts and stats always count your radius only. Off downloads less data.</div></div>"
+"<div><label>Airport tags on maps</label><select id='c_map_airports'><option value='1'>on (default)</option><option value='0'>off</option></select>"
+"<div class='help'>Tappable airport codes on the radar map and the sky screensaver.</div></div>"
 "<div><label>Screensaver style</label><select id='c_amb_style'><option value='0'>sky map</option><option value='1'>retro radar</option></select></div>"
 "<div><label>Labels on the sky screensaver</label><select id='c_amb_no_labels'><option value='0'>callsign labels (default)</option><option value='1'>planes only</option></select>"
 "<div class='help'>Planes only keeps the map clear near busy airports; tap a plane for its details.</div></div>"
@@ -617,6 +621,8 @@ static const char INDEX_HTML[] =
 "c.rain_overlay=document.getElementById('c_rain_overlay').value==='1';"
 "c.show_route=document.getElementById('c_show_route').value==='1';"
 "c.show_trails=document.getElementById('c_show_trails').value==='1';"
+"c.wide_traffic=document.getElementById('c_wide_traffic').value==='1';"
+"c.map_airports=document.getElementById('c_map_airports').value==='1';"
 "c.map_light=document.getElementById('c_map_light').value==='1';"
 "c.retro_map=document.getElementById('c_retro_map').value==='1';"
 "c.smooth_motion=document.getElementById('c_smooth_motion').value==='1';"
@@ -784,6 +790,8 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "smooth_motion", c->smooth_motion);
     cJSON_AddBoolToObject(root, "wake_display", c->wake_display);
     cJSON_AddNumberToObject(root, "wake_radius_nm", c->wake_radius_nm);
+    cJSON_AddBoolToObject(root, "wide_traffic", c->wide_traffic);
+    cJSON_AddBoolToObject(root, "map_airports", c->map_airports);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     {
         int used, limit;
@@ -904,6 +912,8 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "smooth_motion", c->smooth_motion);
     cJSON_AddBoolToObject(root, "wake_display", c->wake_display);
     cJSON_AddNumberToObject(root, "wake_radius_nm", c->wake_radius_nm);
+    cJSON_AddBoolToObject(root, "wide_traffic", c->wide_traffic);
+    cJSON_AddBoolToObject(root, "map_airports", c->map_airports);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     cJSON_AddNumberToObject(root, "fa_limit", c->fa_limit);
     cJSON_AddBoolToObject(root, "pin_nearest", c->pin_nearest);
@@ -992,6 +1002,12 @@ static esp_err_t config_post(httpd_req_t *req)
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "show_trails")))) {
         c->show_trails = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "wide_traffic")))) {
+        c->wide_traffic = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "map_airports")))) {
+        c->map_airports = cJSON_IsTrue(j);
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "clock_12h")))) {
         c->clock_12h = cJSON_IsTrue(j);

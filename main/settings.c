@@ -96,6 +96,8 @@ void settings_load(void)
     s_settings.show_trails = false;
     s_settings.wake_display = false;
     s_settings.wake_radius_nm = 5;
+    s_settings.wide_traffic = true;
+    s_settings.map_airports = true;
     memset(s_settings.fav_name, 0, sizeof(s_settings.fav_name));
 
     nvs_handle_t h;
@@ -305,6 +307,12 @@ void settings_load(void)
     if (nvs_get_i32(h, "wakerad", &wakerad) == ESP_OK && wakerad >= 1 && wakerad <= 250) {
         s_settings.wake_radius_nm = wakerad;
     }
+    if (nvs_get_u8(h, "widetfc", &b8) == ESP_OK) {
+        s_settings.wide_traffic = b8 != 0;
+    }
+    if (nvs_get_u8(h, "mapapts", &b8) == ESP_OK) {
+        s_settings.map_airports = b8 != 0;
+    }
     for (int f = 0; f < 3; f++) {
         char key[12], val[64] = "";
         snprintf(key, sizeof(key), "fav%d", f);
@@ -407,6 +415,8 @@ esp_err_t settings_save(void)
     nvs_set_u8(h, "trails", s_settings.show_trails ? 1 : 0);
     nvs_set_u8(h, "wakedisp", s_settings.wake_display ? 1 : 0);
     nvs_set_i32(h, "wakerad", s_settings.wake_radius_nm);
+    nvs_set_u8(h, "widetfc", s_settings.wide_traffic ? 1 : 0);
+    nvs_set_u8(h, "mapapts", s_settings.map_airports ? 1 : 0);
     for (int f = 0; f < 3; f++) {
         char key[12], val[64];
         snprintf(key, sizeof(key), "fav%d", f);

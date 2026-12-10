@@ -87,6 +87,8 @@ typedef struct {
     bool    show_trails;      /* breadcrumb trails behind all aircraft on radar/ambient */
     bool    wake_display;     /* keep screen off until a plane enters wake_radius_nm */
     int     wake_radius_nm;   /* proximity radius (nm) that wakes the display */
+    bool    wide_traffic;     /* fetch and draw traffic across the whole map, not just radius_nm */
+    bool    map_airports;     /* tappable airport tags on the radar map and sky screensaver */
 } settings_t;
 
 /* Load from NVS (menuconfig values as first-boot defaults). Call once at

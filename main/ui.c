@@ -3528,7 +3528,7 @@ static void render_radar_panel(void)
             if (s_radar_apts[i] == NULL) {
                 continue;
             }
-            if (i >= s_radar_apt_count) {
+            if (i >= s_radar_apt_count || !settings_get()->map_airports) {
                 lv_obj_add_flag(s_radar_apts[i], LV_OBJ_FLAG_HIDDEN);
                 continue;
             }
@@ -4046,7 +4046,7 @@ static void render_ambient(void)
             if (s_amb_apts[i] == NULL) {
                 continue;
             }
-            if (i >= s_amb_apt_count) {
+            if (i >= s_amb_apt_count || !settings_get()->map_airports) {
                 lv_obj_add_flag(s_amb_apts[i], LV_OBJ_FLAG_HIDDEN);
                 continue;
             }
