@@ -62,7 +62,7 @@ No board at hand? The same radar also ships as an [Android app](#android-app).
 - Night mode, 7 color themes, English, Polish and Hungarian UI, 24 h or 12 h AM/PM clock, all settings on the touchscreen; auto-cycling can be turned off to follow one flight, or the details can stay on the nearest aircraft
 - **Track a flight**: enter a callsign or registration (in the web panel or on the device) and the screen follows that one flight anywhere in the world, e.g. family on board, with a push when it takes off and when it lands; stop it and your own sky is back
 - Optional **smooth motion** (aircraft glide between updates instead of jumping every 8 s) and **altitude-colored trails** of the last ~15 minutes on the radar, the sky screensaver and the route map
-- Radar and sky screensaver fill the whole screen with traffic, not just your radius; tap any plane or airport tag for a detail card at the bottom
+- Radar and sky screensaver fill the whole screen with traffic, not just your radius; tap any plane or airport tag for a detail card at the bottom (both switchable)
 - **Wake-up mode**: the screen stays dark until an aircraft comes within a radius you choose, then wakes on the radar with that plane selected
 - Screensaver on a schedule or on demand (tap the clock), optionally without callsign labels; retro radar with your map under the sweep
 - Pick which views the header button cycles through
