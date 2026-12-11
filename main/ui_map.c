@@ -26,6 +26,7 @@
 
 LV_IMG_DECLARE(img_plane);
 LV_IMG_DECLARE(img_heli);
+LV_IMG_DECLARE(img_mil_heli);
 LV_IMG_DECLARE(img_small);
 LV_IMG_DECLARE(img_mil);
 LV_IMG_DECLARE(img_glider);
@@ -396,13 +397,14 @@ static void build_content(void)
         lv_obj_t *pl = lv_img_create(s_overlay);
         lv_img_set_zoom(pl, UIZOOM(256));
         switch (flight_sprite(&s_ac)) {
-        case FSPR_HELI:    lv_img_set_src(pl, &img_heli); break;
-        case FSPR_SMALL:   lv_img_set_src(pl, &img_small); break;
-        case FSPR_MIL:     lv_img_set_src(pl, &img_mil); break;
-        case FSPR_GLIDER:  lv_img_set_src(pl, &img_glider); break;
-        case FSPR_BALLOON: lv_img_set_src(pl, &img_balloon); break;
-        case FSPR_DRONE:   lv_img_set_src(pl, &img_drone); break;
-        default:           lv_img_set_src(pl, &img_plane); break;
+        case FSPR_HELI:     lv_img_set_src(pl, &img_heli); break;
+        case FSPR_MIL_HELI: lv_img_set_src(pl, &img_mil_heli); break;
+        case FSPR_SMALL:    lv_img_set_src(pl, &img_small); break;
+        case FSPR_MIL:      lv_img_set_src(pl, &img_mil); break;
+        case FSPR_GLIDER:   lv_img_set_src(pl, &img_glider); break;
+        case FSPR_BALLOON:  lv_img_set_src(pl, &img_balloon); break;
+        case FSPR_DRONE:    lv_img_set_src(pl, &img_drone); break;
+        default:            lv_img_set_src(pl, &img_plane); break;
         }
         lv_obj_set_style_img_recolor(pl, alt_color(ac->alt_baro_ft, ac->on_ground), 0);
         lv_obj_set_style_img_recolor_opa(pl, LV_OPA_COVER, 0);
