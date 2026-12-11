@@ -3863,49 +3863,122 @@ static void render_ambient(void);
 /* Upscale the rendered map in place around (px,py) so the observation
  * circle spans the full screen height. One-time cost in the worker task;
  * the displayed image stays a plain untransformed bitmap. */
+static void fb_upscale_row(const uint16_t *fb, uint16_t *out, int W, int H,
+                           int px, int py, float k, int y)
+{
+    float sy = py + (y - py) / k;
+    int y0 = (int)sy;
+    float fy = sy - y0;
+    if (y0 < 0) { y0 = 0; fy = 0; }
+    if (y0 > H - 2) { y0 = H - 2; fy = 1; }
+    for (int x = 0; x < W; x++) {
+        float sx = px + (x - px) / k;
+        int x0 = (int)sx;
+        float fx = sx - x0;
+        if (x0 < 0) { x0 = 0; fx = 0; }
+        if (x0 > W - 2) { x0 = W - 2; fx = 1; }
+        uint16_t c00 = fb[y0 * W + x0], c01 = fb[y0 * W + x0 + 1];
+        uint16_t c10 = fb[(y0 + 1) * W + x0], c11 = fb[(y0 + 1) * W + x0 + 1];
+        float w00 = (1 - fx) * (1 - fy), w01 = fx * (1 - fy);
+        float w10 = (1 - fx) * fy, w11 = fx * fy;
+        int r = (int)((c00 >> 11) * w00 + (c01 >> 11) * w01 +
+                      (c10 >> 11) * w10 + (c11 >> 11) * w11);
+        int g = (int)(((c00 >> 5) & 0x3F) * w00 + ((c01 >> 5) & 0x3F) * w01 +
+                      ((c10 >> 5) & 0x3F) * w10 + ((c11 >> 5) & 0x3F) * w11);
+        int b = (int)((c00 & 0x1F) * w00 + (c01 & 0x1F) * w01 +
+                      (c10 & 0x1F) * w10 + (c11 & 0x1F) * w11);
+        out[x] = (uint16_t)((r << 11) | (g << 5) | b);
+    }
+}
+
+/* Magnify the frame by k >= 1 around (px,py), in place with one row of
+ * scratch. A row above py only reads rows at or below itself (its source
+ * lies between it and py), so rows are done top-down to py; rows below py
+ * read at or above themselves, so bottom-up. A full scratch frame (768 KB)
+ * used to be allocated here: on a tight S3 it either took PSRAM down to a
+ * few KB or failed, and then the map silently kept its native framing
+ * while planes were placed for the stretched one. Every caller's buffer
+ * is off screen or frozen while this runs. */
 static void fb_upscale(uint16_t *fb, int W, int H, int px, int py, float k)
 {
-    /* Scratch-frame version: the buffer under our feet is usually the live
-     * LVGL image source, and transforming it in place paints garbage on the
-     * screen mid-pass. When the scratch allocation fails we simply skip the
-     * upscale and the view stays at its native framing. */
-    uint16_t *tmp = heap_caps_malloc((size_t)W * H * 2, MALLOC_CAP_SPIRAM);
-    if (tmp == NULL) {
+    if (k < 1.0f) {
         return;
     }
-    for (int y = 0; y < H; y++) {
-        if ((y & 63) == 63) {
+    uint16_t *row = heap_caps_malloc((size_t)W * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (row == NULL) {
+        return;
+    }
+    if (py < 0) py = 0;
+    if (py > H - 1) py = H - 1;
+    int n = 0;
+    for (int y = 0; y < py; y++, n++) {
+        if ((n & 63) == 63) {
             vTaskDelay(1);      /* let IDLE0 feed the task watchdog */
         }
-        float sy = py + (y - py) / k;
-        int y0 = (int)sy;
-        float fy = sy - y0;
-        if (y0 < 0) { y0 = 0; fy = 0; }
-        if (y0 > H - 2) { y0 = H - 2; fy = 1; }
-        for (int x = 0; x < W; x++) {
-            float sx = px + (x - px) / k;
-            int x0 = (int)sx;
-            float fx = sx - x0;
-            if (x0 < 0) { x0 = 0; fx = 0; }
-            if (x0 > W - 2) { x0 = W - 2; fx = 1; }
-            uint16_t c00 = fb[y0 * W + x0], c01 = fb[y0 * W + x0 + 1];
-            uint16_t c10 = fb[(y0 + 1) * W + x0], c11 = fb[(y0 + 1) * W + x0 + 1];
-            float w00 = (1 - fx) * (1 - fy), w01 = fx * (1 - fy);
-            float w10 = (1 - fx) * fy, w11 = fx * fy;
-            int r = (int)((c00 >> 11) * w00 + (c01 >> 11) * w01 +
-                          (c10 >> 11) * w10 + (c11 >> 11) * w11);
-            int g = (int)(((c00 >> 5) & 0x3F) * w00 + ((c01 >> 5) & 0x3F) * w01 +
-                          ((c10 >> 5) & 0x3F) * w10 + ((c11 >> 5) & 0x3F) * w11);
-            int b = (int)((c00 & 0x1F) * w00 + (c01 & 0x1F) * w01 +
-                          (c10 & 0x1F) * w10 + (c11 & 0x1F) * w11);
-            tmp[y * W + x] = (uint16_t)((r << 11) | (g << 5) | b);
-        }
+        fb_upscale_row(fb, row, W, H, px, py, k, y);
+        memcpy(fb + (size_t)y * W, row, (size_t)W * 2);
     }
-    memcpy(fb, tmp, (size_t)W * H * 2);
-    free(tmp);
+    for (int y = H - 1; y >= py; y--, n++) {
+        if ((n & 63) == 63) {
+            vTaskDelay(1);
+        }
+        fb_upscale_row(fb, row, W, H, px, py, k, y);
+        memcpy(fb + (size_t)y * W, row, (size_t)W * 2);
+    }
+    free(row);
 }
 
 static void amb_img_fit(void);
+
+/* In-place recompose freeze: when the ambient map has to be rebuilt in
+ * its own displayed canvas (no PSRAM for an off-screen copy), LVGL would
+ * show the half-built frame - a black screen with map patches around the
+ * moving planes for 10-15 s every 10 minutes. Pausing the display refresh
+ * keeps the last finished frame on the panel instead; touch input still
+ * works, and a timer thaws it if a render ever hangs. LVGL lock held. */
+static bool s_amb_frozen;
+static int64_t s_amb_frozen_at;
+static lv_timer_t *s_amb_thaw_timer;
+
+static void amb_thaw(void)
+{
+    if (!s_amb_frozen) {
+        return;
+    }
+    s_amb_frozen = false;
+    ESP_LOGI("ui", "ambient map refreshed in place, screen held %d ms",
+             (int)((esp_timer_get_time() - s_amb_frozen_at) / 1000));
+    if (s_amb_thaw_timer != NULL) {
+        lv_timer_del(s_amb_thaw_timer);
+        s_amb_thaw_timer = NULL;
+    }
+    lv_disp_t *d = lv_disp_get_default();
+    if (d != NULL && d->refr_timer != NULL) {
+        lv_timer_resume(d->refr_timer);
+    }
+    lv_obj_invalidate(lv_scr_act());
+    lv_obj_invalidate(lv_layer_top());
+}
+
+static void amb_thaw_cb(lv_timer_t *t)
+{
+    (void)t;
+    s_amb_thaw_timer = NULL;   /* one-shot: LVGL frees it after this call */
+    amb_thaw();
+}
+
+static void amb_freeze(void)
+{
+    lv_disp_t *d = lv_disp_get_default();
+    if (s_amb_frozen || d == NULL || d->refr_timer == NULL) {
+        return;
+    }
+    lv_timer_pause(d->refr_timer);
+    s_amb_frozen = true;
+    s_amb_frozen_at = esp_timer_get_time();
+    s_amb_thaw_timer = lv_timer_create(amb_thaw_cb, 30000, NULL);
+    lv_timer_set_repeat_count(s_amb_thaw_timer, 1);
+}
 
 static void amb_tiles_job(void)
 {
@@ -3935,12 +4008,26 @@ static void amb_tiles_job(void)
     if (offscreen != NULL) {
         scratch = offscreen;
     } else if (lvgl_port_lock(1000)) {
+        if (s_amb != NULL && s_amb_view_ok) {
+            /* refresh of a finished frame on screen: keep showing it (a
+             * first render has nothing worth keeping, so no freeze) */
+            amb_freeze();
+        }
         s_amb_view_ok = false;   /* canvas is being rewritten */
         lvgl_port_unlock();
     }
     tile_view_t view;
     bool ok = scratch != NULL &&
               tilemap_render(scratch, AMB_RENDER_W, AMB_RENDER_H, b[0], b[1], b[2], b[3], &view);
+    if (ok && offscreen == NULL && view.missing > 0) {
+        /* in place the old frame is gone already: one more pass right
+         * away (the tiles that did arrive now come from RAM) beats
+         * unfreezing onto dark holes until the 20 s retry */
+        tile_view_t again;
+        if (tilemap_render(scratch, AMB_RENDER_W, AMB_RENDER_H, b[0], b[1], b[2], b[3], &again)) {
+            view = again;
+        }
+    }
     if (ok) {
         runways_draw(scratch, AMB_RENDER_W, AMB_RENDER_H, &view);
     }
@@ -4000,6 +4087,7 @@ static void amb_tiles_job(void)
                 render_ambient();
             }
         }
+        amb_thaw();
         lvgl_port_unlock();
     }
     bool was_off = offscreen != NULL;
@@ -4443,6 +4531,7 @@ static void amb_restore_retro(void)
 
 static void amb_close(void)
 {
+    amb_thaw();   /* a wake during an in-place recompose must not stay frozen */
     if (s_amb != NULL) {
         amb_restore_retro();   /* rescue the adopted retro panel first */
         lv_obj_del(s_amb);

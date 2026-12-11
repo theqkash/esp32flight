@@ -135,6 +135,9 @@ static void tcache_drop_all_except(uint32_t key)
     }
 }
 
+#define TCACHE_RESERVE (320 * 1024)
+#define TCACHE_FLOOR   (512 * 1024)
+
 static void tcache_put(uint32_t key, const uint8_t *data, uint32_t len)
 {
     if (len == 0 || len > TCACHE_BUDGET / 8) {
@@ -146,6 +149,14 @@ static void tcache_put(uint32_t key, const uint8_t *data, uint32_t len)
      * makes RAM misses cheap (one SPIFFS read), so shrinking here is
      * nearly free. */
     while (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 1200 * 1024) {
+        /* ...but a small working set stays while PSRAM is merely tight,
+         * not short: the screensaver's ~8 tiles then recompose from RAM
+         * every 10 minutes instead of from the network (on crowded
+         * 16 MB boards the flash cache is paused and this was empty) */
+        if (s_tc_bytes + len <= TCACHE_RESERVE &&
+            heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > TCACHE_FLOOR + len) {
+            break;
+        }
         int lru = -1;
         for (int i = 0; i < TCACHE_N; i++) {
             if (s_tc[i].data != NULL &&
@@ -724,7 +735,11 @@ static void blit_rain_tile(esp_http_client_handle_t client, tile_sink_t *sink,
             esp_http_client_close(client);
             return;
         }
-        tcache_put(key, sink->buf, sink->len);
+        /* rain frames change every 10 min: caching them under pressure
+         * would only push out base tiles that stay valid */
+        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= 1200 * 1024) {
+            tcache_put(key, sink->buf, sink->len);
+        }
         fetch_buf = sink->buf;
         len = sink->len;
     }
