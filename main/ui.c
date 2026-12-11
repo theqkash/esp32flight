@@ -5071,9 +5071,36 @@ static void retro_rain_want(void)
     }
 }
 
+/* The scope's map underlay and rain layer are two panel-sized frames
+ * (~420 KB each on 800x480). They stayed allocated for good after one
+ * visit, and on a 16 MB S3 that left the screensaver too little PSRAM to
+ * decode a single tile: its map vanished until a reboot. Released once
+ * the scope is off screen (not while a rain job still writes into its
+ * buffer); both rebuild on the next visit. LVGL lock held. */
+static void retro_release(void)
+{
+    if (s_retro_rain_buf != NULL && !s_retro_rain_busy) {
+        if (s_retro_rain_img != NULL) {
+            lv_obj_add_flag(s_retro_rain_img, LV_OBJ_FLAG_HIDDEN);
+        }
+        free(s_retro_rain_buf);
+        s_retro_rain_buf = NULL;
+        s_retro_rain_ms = -1;
+    }
+    if (s_retro_map_buf != NULL) {
+        if (s_retro_map_img != NULL) {
+            lv_obj_add_flag(s_retro_map_img, LV_OBJ_FLAG_HIDDEN);
+        }
+        free(s_retro_map_buf);
+        s_retro_map_buf = NULL;
+        s_retro_map_key[0] = '\0';
+    }
+}
+
 static void retro_timer_cb(lv_timer_t *t)
 {
     if (s_retro_panel == NULL || lv_obj_has_flag(s_retro_panel, LV_OBJ_FLAG_HIDDEN)) {
+        retro_release();
         return;
     }
     s_retro_angle += RETRO_STEP;
