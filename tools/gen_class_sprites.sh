@@ -52,7 +52,18 @@ magick -size 28x28 xc:none -fill white \
     -draw "circle 6.5,21.5 6.5,25" -draw "circle 21.5,21.5 21.5,25" \
     "$tmp/drone.png"
 
-for n in heli small mil glider balloon drone; do
+# tactical military helicopter: sharp hull + stub wings + swept tail + translucent X rotor
+magick -size 28x28 xc:none \
+    -stroke 'rgba(255,255,255,0.67)' -strokewidth 1.7 \
+    -draw "line 4.4,2.9 23.6,22.1" -draw "line 23.6,2.9 4.4,22.1" \
+    -stroke none -fill white \
+    -draw "path 'M 14,2 L 15.5,5.4 L 16.6,9.2 L 16.6,15.8 L 14.9,19.2 L 14.8,25 L 14,26.2 L 13.2,25 L 13.1,19.2 L 11.4,15.8 L 11.4,9.2 L 12.5,5.4 Z'" \
+    -draw "path 'M 16.2,10.8 L 21,12.7 L 21,15 L 16.2,14.4 Z'" \
+    -draw "path 'M 11.8,10.8 L 7,12.7 L 7,15 L 11.8,14.4 Z'" \
+    -draw "path 'M 14,22.8 L 18.6,25.2 L 18.6,26.8 L 14,25.2 L 9.4,26.8 L 9.4,25.2 Z'" \
+    "$tmp/mil_heli.png"
+
+for n in heli mil_heli small mil glider balloon drone; do
     magick "$tmp/$n.png" -depth 8 "$tmp/$n.rgba"
     python3 - "$tmp/$n.rgba" "main/img_$n.c" "img_$n" <<'EOF'
 import sys
