@@ -44,5 +44,6 @@ bool tilemap_render_rain(uint16_t *dst, int dst_w, int dst_h,
 /* Credit line for the active basemap source (OSM / CARTO / custom). */
 const char *tilemap_source_credit(void);
 
-/* Project WGS84 to view pixel coordinates. */
+/* Project WGS84 to view pixel coordinates (floating-point and rounded integer). */
+void tilemap_project_f(const tile_view_t *v, double lat, double lon, double *x, double *y);
 void tilemap_project(const tile_view_t *v, double lat, double lon, int *x, int *y);

@@ -408,7 +408,7 @@ static void merc_norm(double lat, double lon, double *nx, double *ny)
     *ny = (1.0 - log(tan(rad) + 1.0 / cos(rad)) / M_PI) / 2.0;
 }
 
-void tilemap_project(const tile_view_t *v, double lat, double lon, int *x, int *y)
+void tilemap_project_f(const tile_view_t *v, double lat, double lon, double *x, double *y)
 {
     double nx, ny;
     merc_norm(lat, lon, &nx, &ny);
@@ -422,8 +422,16 @@ void tilemap_project(const tile_view_t *v, double lat, double lon, int *x, int *
     } else if (center - px > world / 2.0) {
         px += world;
     }
-    *x = (int)px;
-    *y = (int)(ny * world - v->py0);
+    *x = px;
+    *y = ny * world - v->py0;
+}
+
+void tilemap_project(const tile_view_t *v, double lat, double lon, int *x, int *y)
+{
+    double fx, fy;
+    tilemap_project_f(v, lat, lon, &fx, &fy);
+    *x = (int)lround(fx);
+    *y = (int)lround(fy);
 }
 
 typedef struct {
