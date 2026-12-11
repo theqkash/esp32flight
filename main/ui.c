@@ -5842,6 +5842,19 @@ static void motion_tick_cb(lv_timer_t *timer)
 
     int64_t now_ms = esp_timer_get_time() / 1000;
 
+    /* 0) Full-screen route map overlay */
+    const char *mhex = ui_map_hex();
+    if (mhex != NULL) {
+        int mi = motion_find_hex(mhex);
+        if (mi >= 0 && s_mot[mi].valid) {
+            double lat, lon;
+            float trk;
+            motion_eval(&s_mot[mi], now_ms, &lat, &lon, &trk);
+            ui_map_set_pos(lat, lon, trk);
+        }
+        return;
+    }
+
     /* 1) Ambient map overlay */
     if (s_amb != NULL) {
         if (s_amb_retro || (!s_amb_view_ok && s_home_ok)) {
@@ -6603,6 +6616,24 @@ void ui_update(const aircraft_list_t *list)
         render_right();
     }
     render_ambient();
+    const char *mhex = ui_map_hex();
+    if (mhex != NULL) {
+        for (int i = 0; i < list->count; i++) {
+            if (strcmp(list->ac[i].hex, mhex) == 0) {
+                const route_info_t *rt = routes_get_cached(list->ac[i].callsign);
+                if (rt != NULL && rt->valid && list->ac[i].has_pos &&
+                    !geo_route_plausible_dir(rt->origin.lat, rt->origin.lon,
+                                             rt->destination.lat, rt->destination.lon,
+                                             list->ac[i].lat, list->ac[i].lon,
+                                             list->ac[i].track_deg, list->ac[i].gs_kts,
+                                             list->ac[i].baro_rate_fpm)) {
+                    rt = NULL;
+                }
+                ui_map_update(&list->ac[i], rt);
+                break;
+            }
+        }
+    }
     wake_display_eval(true);
 }
 
