@@ -223,6 +223,7 @@ static int16_t    (*s_amb_trail_alt)[TRAIL_LEN + 1];
 static trail_gfx_t s_amb_trail_gfx[MAX_AIRCRAFT];
 static uint8_t s_amb_trail_n[MAX_AIRCRAFT];
 static lv_obj_t *s_amb_planes[MAX_AIRCRAFT];
+static plane_gfx_t s_amb_plane_gfx[MAX_AIRCRAFT];
 static lv_obj_t *s_amb_lbls[MAX_SHOWN];
 static lv_obj_t *s_amb_clock, *s_amb_wx;
 typedef struct {
@@ -296,36 +297,39 @@ typedef struct {
 static amb_target_t s_all[MAX_AIRCRAFT];
 static int s_all_count;
 
-/* FR24-style smooth interpolation between previous and latest ADS-B fixes
- * (active only when settings_get()->smooth_motion is enabled, off by default).
- * Uses chord-clamped cubic Hermite curves with tangent-aligned heading so
- * aircraft never overshoot, fly backwards, or crab sideways on turns. */
-#define MOTION_TICK_MS        100
-#define MOTION_MIN_DUR_S      2.0f
-#define MOTION_MAX_DUR_S      16.0f
-#define MOTION_SNAP_DEG       0.25     /* ~28 km jump: snap instead of sliding */
+/* Continuous velocity + damped error-blending motion estimator (active when
+ * settings_get()->smooth_motion is enabled). Compensates incoming ADS-B fixes
+ * by seen_pos_s, dead-reckons smoothly at real gs_kts/track (with gentle
+ * coast-down past 10 s so late polls never freeze), and exponentially blends
+ * out position/heading residuals without Hermite S-curve wobble or reversal. */
+#define MOTION_TICK_MS        50      /* 20 Hz sub-pixel smooth glide */
+#define MOTION_COAST_FULL_S   10.0f   /* full-speed dead-reckoning window */
+#define MOTION_COAST_MAX_S    16.0f   /* smooth ease-out to stop by 16 s */
+#define MOTION_ERR_TAU_S      3.0f    /* baseline position-error decay (s) */
+#define MOTION_ERR_TAU_MAX_S  8.0f    /* max stretched tau to avoid backing up */
+#define MOTION_TRK_TAU_S      1.8f    /* heading smoothing constant (s) */
+#define MOTION_TURN_MAX_S     6.0f    /* cap turn-rate extrapolation */
+#define MOTION_SNAP_DEG       0.25    /* ~28 km jump: snap instead of blend */
 
 typedef struct {
     char    hex[ICAO_HEX_LEN];
-    double  lat0, lon0;         /* segment start */
-    double  lat1, lon1;         /* segment target (latest polled fix) */
-    double  m0_lat, m0_lon;     /* Hermite start tangent (deg per u in [0..1]) */
-    double  m1_lat, m1_lon;     /* Hermite end tangent (deg per u in [0..1]) */
-    float   trk0, trk1;         /* start and target heading (deg) */
-    int64_t t0_ms;              /* monotonic ms when segment started */
-    int64_t last_fix_ms;        /* monotonic ms when lat1/lon1 last changed */
-    float   dur_s;              /* segment duration (s) */
+    double  raw_lat, raw_lon;   /* last raw ADS-B fix (for unchanged check) */
+    float   raw_trk;            /* last raw ADS-B track (deg) */
+    double  ref_lat, ref_lon;   /* seen_pos-compensated fix at t0_ms */
+    float   trk_ref;            /* target ADS-B track at t0_ms (deg) */
+    float   gs_mps;             /* groundspeed (m/s) */
+    float   omega_dps;          /* turn rate (deg/s), 0 on straight flights */
+    double  err_lat, err_lon;   /* (cur_disp - ref) residual at t0_ms */
+    float   err_tau;            /* decay constant for err_lat/err_lon (s) */
+    float   err_trk;            /* (cur_trk - trk_ref) residual at t0_ms */
+    int64_t t0_ms;              /* monotonic ms when this fix was ingested */
     double  disp_lat, disp_lon; /* latest rendered position */
     float   disp_track;         /* latest rendered heading */
-    bool    has_seg;            /* true once a second distinct fix arrives */
-    bool    use_tangent_hdg;    /* align nose to actual path derivative */
     bool    valid;
 } motion_state_t;
 
 static motion_state_t s_mot[MAX_AIRCRAFT];
 static int s_mot_count;
-static int64_t s_mot_last_fetch_ms;
-static float s_mot_poll_s = (float)CONFIG_CANFLIGHT_POLL_SECONDS;
 
 static float wrap_angle_180(float deg)
 {
@@ -344,75 +348,81 @@ static void obj_set_pos_if_changed(lv_obj_t *obj, lv_coord_t x, lv_coord_t y)
 
 static void img_set_angle_if_changed(lv_obj_t *obj, int16_t angle)
 {
-    int a = angle % 3600;
+    /* Quantize to 1.0 deg (10 tenth-deg units): sub-degree steps are invisible
+     * on 28x28 icons and only cause unnecessary rotated-blit repaints. */
+    int a = ((angle + (angle >= 0 ? 5 : -5)) / 10) * 10;
+    a %= 3600;
     if (a < 0) a += 3600;
     if (lv_img_get_angle(obj) != (uint16_t)a) {
         lv_img_set_angle(obj, (uint16_t)a);
     }
 }
 
-/* Evaluate FR24-style cubic Hermite segment at monotonic now_ms. */
+/* Evaluate continuous velocity + damped-error estimator at monotonic now_ms. */
 static void motion_eval(motion_state_t *m, int64_t now_ms,
                         double *out_lat, double *out_lon, float *out_track)
 {
-    if (!m->has_seg || m->dur_s <= 0.05f) {
-        m->disp_lat = m->lat1;
-        m->disp_lon = m->lon1;
-        m->disp_track = m->trk1;
-        *out_lat = m->lat1;
-        *out_lon = m->lon1;
-        *out_track = m->trk1;
-        return;
+    double dt = (double)(now_ms - m->t0_ms) * 0.001;
+    if (dt < 0.0) {
+        dt = 0.0;
     }
 
-    double u = (double)(now_ms - m->t0_ms) / ((double)m->dur_s * 1000.0);
-    if (u < 0.0) u = 0.0;
-    if (u > 1.0) u = 1.0;
-
-    double u2 = u * u;
-    double u3 = u2 * u;
-    double h00 = 2.0 * u3 - 3.0 * u2 + 1.0;
-    double h10 = u3 - 2.0 * u2 + u;
-    double h01 = -2.0 * u3 + 3.0 * u2;
-    double h11 = u3 - u2;
-
-    double lat = h00 * m->lat0 + h10 * m->m0_lat + h01 * m->lat1 + h11 * m->m1_lat;
-    double lon = h00 * m->lon0 + h10 * m->m0_lon + h01 * m->lon1 + h11 * m->m1_lon;
-
-    float trk;
-    if (m->use_tangent_hdg && u < 1.0) {
-        double dh00 = 6.0 * u2 - 6.0 * u;
-        double dh10 = 3.0 * u2 - 4.0 * u + 1.0;
-        double dh01 = -6.0 * u2 + 6.0 * u;
-        double dh11 = 3.0 * u2 - 2.0 * u;
-        double dlat = dh00 * m->lat0 + dh10 * m->m0_lat + dh01 * m->lat1 + dh11 * m->m1_lat;
-        double dlon = dh00 * m->lon0 + dh10 * m->m0_lon + dh01 * m->lon1 + dh11 * m->m1_lon;
-        double cos_lat = cos(lat * (M_PI / 180.0));
-        if (cos_lat < 0.05) cos_lat = 0.05;
-        double dx = dlon * cos_lat;
-        double dy = dlat;
-        if (dx * dx + dy * dy > 1e-14) {
-            trk = (float)(atan2(dx, dy) * (180.0 / M_PI));
+    double dt_eff = dt;
+    if (dt > MOTION_COAST_FULL_S) {
+        double r = dt - MOTION_COAST_FULL_S;
+        double span = MOTION_COAST_MAX_S - MOTION_COAST_FULL_S;
+        if (r >= span) {
+            dt_eff = MOTION_COAST_FULL_S + 0.5 * span;
         } else {
-            trk = m->trk0 + wrap_angle_180(m->trk1 - m->trk0) * (float)u;
+            dt_eff = MOTION_COAST_FULL_S + r - (r * r) / (2.0 * span);
         }
-    } else {
-        trk = m->trk0 + wrap_angle_180(m->trk1 - m->trk0) * (float)u;
     }
 
-    trk = fmodf(trk, 360.0f);
-    if (trk < 0.0f) trk += 360.0f;
+    double lat = m->ref_lat;
+    double lon = m->ref_lon;
+    double pred_trk = (double)m->trk_ref;
+    if (m->gs_mps > 0.5f && dt_eff > 0.0) {
+        double cos_lat = cos(m->ref_lat * (M_PI / 180.0));
+        if (cos_lat < 0.05) cos_lat = 0.05;
+        double dist_m = (double)m->gs_mps * dt_eff;
+        if (fabsf(m->omega_dps) >= 0.2f) {
+            double dt_turn = dt_eff < MOTION_TURN_MAX_S ? dt_eff : MOTION_TURN_MAX_S;
+            double d_deg = (double)m->omega_dps * dt_turn;
+            pred_trk += d_deg;
+            double d1 = (double)m->gs_mps * dt_turn;
+            double d2 = dist_m - d1;
+            double r_mid = ((double)m->trk_ref + 0.5 * d_deg) * (M_PI / 180.0);
+            double r_end = pred_trk * (M_PI / 180.0);
+            lat += (d1 * cos(r_mid) + d2 * cos(r_end)) / 111320.0;
+            lon += (d1 * sin(r_mid) + d2 * sin(r_end)) / (111320.0 * cos_lat);
+        } else {
+            double r = pred_trk * (M_PI / 180.0);
+            lat += (dist_m * cos(r)) / 111320.0;
+            lon += (dist_m * sin(r)) / (111320.0 * cos_lat);
+        }
+    }
+
+    if (m->err_tau > 0.1f) {
+        double decay = exp(-dt / (double)m->err_tau);
+        lat += m->err_lat * decay;
+        lon += m->err_lon * decay;
+    }
+
+    double trk = pred_trk + (double)m->err_trk * exp(-dt / (double)MOTION_TRK_TAU_S);
+    trk = fmod(trk, 360.0);
+    if (trk < 0.0) trk += 360.0;
 
     m->disp_lat = lat;
     m->disp_lon = lon;
-    m->disp_track = trk;
+    m->disp_track = (float)trk;
     *out_lat = lat;
     *out_lon = lon;
-    *out_track = trk;
+    *out_track = (float)trk;
 }
 
 static void motion_sync_from_all(int64_t fetched_at_ms)
 {
+    (void)fetched_at_ms;
     static motion_state_t prev[MAX_AIRCRAFT];
     int prev_n = s_mot_count;
     if (prev_n > 0) {
@@ -420,16 +430,7 @@ static void motion_sync_from_all(int64_t fetched_at_ms)
     }
 
     int64_t now_ms = esp_timer_get_time() / 1000;
-    bool same_poll = (fetched_at_ms != 0 && fetched_at_ms == s_mot_last_fetch_ms);
-    if (fetched_at_ms != 0 && !same_poll) {
-        if (s_mot_last_fetch_ms != 0) {
-            float dt_p = (float)(fetched_at_ms - s_mot_last_fetch_ms) * 0.001f;
-            if (dt_p >= MOTION_MIN_DUR_S && dt_p <= MOTION_MAX_DUR_S) {
-                s_mot_poll_s = s_mot_poll_s * 0.6f + dt_p * 0.4f;
-            }
-        }
-        s_mot_last_fetch_ms = fetched_at_ms;
-    }
+    bool smooth_on = settings_get()->smooth_motion;
 
     s_mot_count = s_all_count;
     for (int i = 0; i < s_all_count; i++) {
@@ -446,77 +447,98 @@ static void motion_sync_from_all(int64_t fetched_at_ms)
             }
         }
 
-        /* Same poll re-render or stale/unchanged ADS-B fix: keep the current
-         * segment untouched so the aircraft finishes gliding and waits. */
+        /* Unchanged ADS-B fix: keep coasting on the current velocity state
+         * without resetting t0_ms (ease-out stops it gently if truly stale). */
         if (old != NULL &&
-            fabs(old->lat1 - t->lat) < 1e-7 && fabs(old->lon1 - t->lon) < 1e-7) {
+            fabs(old->raw_lat - t->lat) < 1e-7 && fabs(old->raw_lon - t->lon) < 1e-7) {
             *m = *old;
-            if (!m->has_seg) {
-                m->trk1 = t->track;
-                m->disp_track = t->track;
-            }
             continue;
+        }
+
+        float gs_mps = t->gs_kts * 0.514444f;
+        if (gs_mps < 0.0f || (t->ground && t->gs_kts < 15.0f)) {
+            gs_mps = 0.0f;
+        } else if (gs_mps > 350.0f) {
+            gs_mps = 350.0f;
+        }
+
+        /* Compensate fix forward by seen_pos_s (capped to 4 s) so ref_lat/lon
+         * represents the aircraft's current position at poll arrival. */
+        double cos_lat = cos(t->lat * (M_PI / 180.0));
+        if (cos_lat < 0.05) cos_lat = 0.05;
+        double ref_lat = t->lat;
+        double ref_lon = t->lon;
+        float age = t->seen_pos_s;
+        if (age < 0.0f) age = 0.0f;
+        if (age > 4.0f) age = 4.0f;
+        if (smooth_on && gs_mps > 1.0f && age > 0.05f) {
+            double r = (double)t->track * (M_PI / 180.0);
+            double dist_m = (double)gs_mps * (double)age;
+            ref_lat += (dist_m * cos(r)) / 111320.0;
+            ref_lon += (dist_m * sin(r)) / (111320.0 * cos_lat);
+        }
+
+        /* Turn rate: deadband small jitter to 0 so straight flights stay dead straight. */
+        float omega = 0.0f;
+        if (smooth_on && !t->ground && gs_mps > 10.0f) {
+            if (fabsf(t->track_rate_dps) >= 0.4f) {
+                omega = t->track_rate_dps;
+                if (omega > 6.0f) omega = 6.0f;
+                if (omega < -6.0f) omega = -6.0f;
+            } else if (old != NULL) {
+                float dt_fix = (float)(now_ms - old->t0_ms) * 0.001f;
+                if (dt_fix >= 2.0f && dt_fix <= 20.0f) {
+                    float dtrk = wrap_angle_180(t->track - old->raw_trk);
+                    if (fabsf(dtrk) >= 4.0f) {
+                        omega = dtrk / dt_fix;
+                        if (omega > 4.5f) omega = 4.5f;
+                        if (omega < -4.5f) omega = -4.5f;
+                    }
+                }
+            }
         }
 
         memset(m, 0, sizeof(*m));
         strlcpy(m->hex, t->hex, sizeof(m->hex));
-        m->lat1 = t->lat;
-        m->lon1 = t->lon;
-        m->trk1 = t->track;
+        m->raw_lat = t->lat;
+        m->raw_lon = t->lon;
+        m->raw_trk = t->track;
+        m->ref_lat = ref_lat;
+        m->ref_lon = ref_lon;
+        m->trk_ref = t->track;
+        m->gs_mps = gs_mps;
+        m->omega_dps = omega;
         m->t0_ms = now_ms;
-        m->last_fix_ms = now_ms;
         m->valid = true;
 
-        if (old != NULL && settings_get()->smooth_motion) {
+        if (old != NULL && smooth_on) {
             motion_state_t tmp = *old;
             double cur_lat, cur_lon;
             float cur_trk;
             motion_eval(&tmp, now_ms, &cur_lat, &cur_lon, &cur_trk);
 
-            double dlat = t->lat - cur_lat;
-            double dlon = t->lon - cur_lon;
-            if (fabs(dlat) < MOTION_SNAP_DEG && fabs(dlon) < MOTION_SNAP_DEG) {
-                float dur = s_mot_poll_s;
-                if (dur < MOTION_MIN_DUR_S) dur = MOTION_MIN_DUR_S;
-                if (dur > MOTION_MAX_DUR_S) dur = MOTION_MAX_DUR_S;
-
-                double cos_lat = cos(((cur_lat + t->lat) * 0.5) * (M_PI / 180.0));
-                if (cos_lat < 0.05) cos_lat = 0.05;
-                double dy_m = dlat * 111320.0;
-                double dx_m = dlon * 111320.0 * cos_lat;
-                double chord_m = sqrt(dx_m * dx_m + dy_m * dy_m);
-
-                m->lat0 = cur_lat;
-                m->lon0 = cur_lon;
-                m->trk0 = cur_trk;
-                m->dur_s = dur;
-                m->has_seg = true;
-
-                /* Default: straight monotonic lerp (never loops/reverses). */
-                m->m0_lat = dlat;
-                m->m0_lon = dlon;
-                m->m1_lat = dlat;
-                m->m1_lon = dlon;
-                m->use_tangent_hdg = (chord_m >= 30.0);
-
-                /* If airborne and both headings agree roughly with the chord,
-                 * curve smoothly with chord-clamped Hermite tangents (C1 turn,
-                 * zero overshoot). */
-                if (chord_m >= 30.0 && !t->ground) {
-                    double ux = dx_m / chord_m;
-                    double uy = dy_m / chord_m;
-                    double r0 = (double)cur_trk * (M_PI / 180.0);
-                    double r1 = (double)t->track * (M_PI / 180.0);
-                    double c0 = sin(r0) * ux + cos(r0) * uy;
-                    double c1 = sin(r1) * ux + cos(r1) * uy;
-                    if (c0 > 0.25 && c1 > 0.25) {
-                        double tlen_m = chord_m * 0.95;
-                        m->m0_lat = (tlen_m * cos(r0)) / 111320.0;
-                        m->m0_lon = (tlen_m * sin(r0)) / (111320.0 * cos_lat);
-                        m->m1_lat = (tlen_m * cos(r1)) / 111320.0;
-                        m->m1_lon = (tlen_m * sin(r1)) / (111320.0 * cos_lat);
+            double elat = cur_lat - ref_lat;
+            double elon = cur_lon - ref_lon;
+            if (fabs(elat) < MOTION_SNAP_DEG && fabs(elon) < MOTION_SNAP_DEG) {
+                m->err_lat = elat;
+                m->err_lon = elon;
+                m->err_tau = MOTION_ERR_TAU_S;
+                /* If currently ahead of the new fix along track, stretch tau so
+                 * decaying error never exceeds 55% of groundspeed (never backs up). */
+                if (gs_mps > 2.0f) {
+                    double r = (double)t->track * (M_PI / 180.0);
+                    double ey_m = elat * 111320.0;
+                    double ex_m = elon * 111320.0 * cos_lat;
+                    double along_m = ex_m * sin(r) + ey_m * cos(r);
+                    if (along_m > 0.0) {
+                        float min_tau = (float)(along_m / (0.55 * (double)gs_mps));
+                        if (min_tau > m->err_tau) {
+                            m->err_tau = min_tau < MOTION_ERR_TAU_MAX_S
+                                             ? min_tau : MOTION_ERR_TAU_MAX_S;
+                        }
                     }
                 }
+                m->err_trk = wrap_angle_180(cur_trk - t->track);
                 m->disp_lat = cur_lat;
                 m->disp_lon = cur_lon;
                 m->disp_track = cur_trk;
@@ -525,11 +547,8 @@ static void motion_sync_from_all(int64_t fetched_at_ms)
         }
 
         /* First sighting or large teleport jump: snap directly to fix. */
-        m->lat0 = t->lat;
-        m->lon0 = t->lon;
-        m->trk0 = t->track;
-        m->disp_lat = t->lat;
-        m->disp_lon = t->lon;
+        m->disp_lat = ref_lat;
+        m->disp_lon = ref_lon;
         m->disp_track = t->track;
     }
 }
@@ -608,6 +627,7 @@ static lv_obj_t *s_gear_label;
 /* Radar view */
 static lv_obj_t *s_radar_panel;
 static lv_obj_t *s_radar_dots[MAX_AIRCRAFT];
+static plane_gfx_t s_radar_plane_gfx[MAX_AIRCRAFT];
 static flight_card_t s_radar_card;
 static apt_card_t    s_radar_apt_card;
 static bool s_radar_bub_off = true;   /* hidden until user selects a plane on Radar */
@@ -2959,9 +2979,8 @@ static void build_radar_panel(lv_obj_t *scr)
         s_radar_trails[i] = trail_gfx_create(s_radar_panel, &s_radar_trail_gfx[i]);
     }
     for (int i = 0; i < MAX_AIRCRAFT; i++) {
-        s_radar_dots[i] = plane_img(s_radar_panel);
+        s_radar_dots[i] = plane_gfx_create(s_radar_panel, &s_radar_plane_gfx[i]);
         lv_obj_add_flag(s_radar_dots[i], LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_ext_click_area(s_radar_dots[i], 8);
         lv_obj_add_event_cb(s_radar_dots[i], radar_dot_cb, LV_EVENT_CLICKED,
                             (void *)(intptr_t)i);
     }
@@ -3063,17 +3082,26 @@ static lv_obj_t *extra_lbl(lv_color_t color)
     return l;
 }
 
-/* tilemap projection plus the fill-the-panel upscale */
-static void radar_project(double lat, double lon, int *x, int *y)
+/* tilemap projection plus the fill-the-panel upscale (floating-point) */
+static void radar_project_f(double lat, double lon, double *x, double *y)
 {
-    tilemap_project(&s_radar_view, lat, lon, x, y);
+    double fx, fy;
+    tilemap_project_f(&s_radar_view, lat, lon, &fx, &fy);
     if (s_radar_scale != 1.0f) {
-        *x = s_radar_spx + (int)((*x - s_radar_spx) * s_radar_scale);
-        *y = s_radar_spy + (int)((*y - s_radar_spy) * s_radar_scale);
+        fx = s_radar_spx + (fx - s_radar_spx) * (double)s_radar_scale;
+        fy = s_radar_spy + (fy - s_radar_spy) * (double)s_radar_scale;
     }
     /* render space -> panel space (identity on 800x480) */
-    *x = RADAR_W / 2 + (int)((*x - RADAR_RENDER_W / 2) * RADAR_K);
-    *y = RADAR_H / 2 + (int)((*y - RADAR_RENDER_H / 2) * RADAR_K);
+    *x = RADAR_W / 2.0 + (fx - RADAR_RENDER_W / 2.0) * (double)RADAR_K;
+    *y = RADAR_H / 2.0 + (fy - RADAR_RENDER_H / 2.0) * (double)RADAR_K;
+}
+
+static void radar_project(double lat, double lon, int *x, int *y)
+{
+    double fx, fy;
+    radar_project_f(lat, lon, &fx, &fy);
+    *x = (int)lround(fx);
+    *y = (int)lround(fy);
 }
 
 /* place a lat/lon at dist_km from home onto the radar; false = outside */
@@ -3680,10 +3708,10 @@ static void render_radar_panel(void)
         double plat, plon;
         float ptrk;
         motion_get_pos(i, &plat, &plon, &ptrk);
-        int x, y;
+        double fx, fy;
         if (map_mode) {
-            radar_project(plat, plon, &x, &y);
-            if (x < -14 || x > RADAR_W + 14 || y < -14 || y > RADAR_H + 14) {
+            radar_project_f(plat, plon, &fx, &fy);
+            if (fx < -14.0 || fx > RADAR_W + 14.0 || fy < -14.0 || fy > RADAR_H + 14.0) {
                 lv_obj_add_flag(s_radar_dots[i], LV_OBJ_FLAG_HIDDEN);
                 if (s_radar_trails[i] != NULL) {
                     lv_obj_add_flag(s_radar_trails[i], LV_OBJ_FLAG_HIDDEN);
@@ -3704,11 +3732,13 @@ static void render_radar_panel(void)
                 }
                 continue;
             }
-            float frac = dnm / (float)radius_nm;
-            float rad = bdeg * (float)M_PI / 180.0f;
-            x = RADAR_CX + (int)(sinf(rad) * frac * RADAR_R);
-            y = RADAR_CY - (int)(cosf(rad) * frac * RADAR_R);
+            double frac = (double)dnm / (double)radius_nm;
+            double rad = (double)bdeg * (M_PI / 180.0);
+            fx = RADAR_CX + sin(rad) * frac * RADAR_R;
+            fy = RADAR_CY - cos(rad) * frac * RADAR_R;
         }
+        int x = (int)lround(fx);
+        int y = (int)lround(fy);
         bool sel = ext_ac != NULL
                        ? (t == ext_ac)
                        : (selac != NULL &&
@@ -3720,10 +3750,7 @@ static void render_radar_panel(void)
             static float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
             static int16_t talt[TRAIL_LEN];
             int tn = trails_get_alt(t->hex, tlat, tlon, talt, TRAIL_LEN);
-            bool drop_head = smooth_on && i < s_mot_count && s_mot[i].valid && s_mot[i].has_seg;
-            if (drop_head && tn > 0) {
-                tn--;   /* keep trail behind the smoothly gliding plane */
-            }
+            bool add_tip = smooth_on && i < s_mot_count && s_mot[i].valid;
             lv_point_t *pts = s_radar_trail_pts[i];
             int16_t *alts = s_radar_trail_alt[i];
             int n = 0;
@@ -3737,8 +3764,8 @@ static void render_radar_panel(void)
                     float frac = dnm / (float)radius_nm;
                     if (frac > 1.0f) frac = 1.0f;
                     float rad = bdeg * (float)M_PI / 180.0f;
-                    px = RADAR_CX + (int)(sinf(rad) * frac * RADAR_R);
-                    py = RADAR_CY - (int)(cosf(rad) * frac * RADAR_R);
+                    px = RADAR_CX + (int)lroundf(sinf(rad) * frac * RADAR_R);
+                    py = RADAR_CY - (int)lroundf(cosf(rad) * frac * RADAR_R);
                 } else {
                     break;
                 }
@@ -3750,7 +3777,7 @@ static void render_radar_panel(void)
                 alts[n] = talt[k];
                 n++;
             }
-            if (drop_head && n > 0 && n <= TRAIL_LEN) {
+            if (add_tip && n > 0 && n <= TRAIL_LEN) {
                 pts[n].x = (lv_coord_t)x;
                 pts[n].y = (lv_coord_t)y;
                 alts[n] = t->ground ? -1 : (int16_t)(t->alt_ft > 0 ? t->alt_ft / 100 : 0);
@@ -3775,18 +3802,16 @@ static void render_radar_panel(void)
             s_radar_trail_gfx[i].n = 0;
             lv_obj_add_flag(s_radar_trails[i], LV_OBJ_FLAG_HIDDEN);
         }
-        obj_set_pos_if_changed(s_radar_dots[i], x - 14, y - 14);   /* UIZOOM keeps the 28px box */
-        img_src_if_changed(s_radar_dots[i], class_sprite(t->fcls));
-        img_set_angle_if_changed(s_radar_dots[i], (int16_t)(ptrk * 10));
-        lv_img_set_zoom(s_radar_dots[i], UIZOOM(232));
-        img_recolor_if_changed(s_radar_dots[i], pcol);
+        float rang = (t->fcls == FSPR_BALLOON || t->fcls == FSPR_DRONE) ? 0.0f : ptrk;
+        plane_gfx_set(s_radar_dots[i], &s_radar_plane_gfx[i],
+                      class_sprite(t->fcls), pcol, (float)fx, (float)fy,
+                      rang, (float)UIZOOM(232) / 256.0f);
         if (sel && bub_idx >= 1) {
             uint32_t top = bub_idx - 1;
             if (lv_obj_get_index(s_radar_dots[i]) != top) {
                 lv_obj_move_to_index(s_radar_dots[i], (int32_t)top);
             }
         }
-        lv_obj_clear_flag(s_radar_dots[i], LV_OBJ_FLAG_HIDDEN);
     }
     if (map_mode && s_radar_apt_icao[0] && s_radar_apt_card.box != NULL) {
         double alat = s_home_lat, alon = s_home_lon;
@@ -4121,24 +4146,32 @@ static void amb_img_fit(void)
     }
 }
 
-static void amb_proj(double lat, double lon, lv_coord_t *x, lv_coord_t *y)
+static void amb_proj_f(double lat, double lon, double *x, double *y)
 {
     if (s_amb_view_ok) {
-        int xx, yy;
-        tilemap_project(&s_amb_view, lat, lon, &xx, &yy);
+        double fx, fy;
+        tilemap_project_f(&s_amb_view, lat, lon, &fx, &fy);
         if (s_amb_scale != 1.0f) {
-            xx = s_amb_px + (int)((xx - s_amb_px) * s_amb_scale);
-            yy = s_amb_py + (int)((yy - s_amb_py) * s_amb_scale);
+            fx = s_amb_px + (fx - s_amb_px) * (double)s_amb_scale;
+            fy = s_amb_py + (fy - s_amb_py) * (double)s_amb_scale;
         }
         /* render space -> screen space (identity on 800x480 panels) */
-        *x = (lv_coord_t)(SCR_W / 2 + (xx - AMB_RENDER_W / 2) * AMB_ZOOM_K);
-        *y = (lv_coord_t)(SCR_H / 2 + (yy - AMB_RENDER_H / 2) * AMB_ZOOM_K);
+        *x = SCR_W / 2.0 + (fx - AMB_RENDER_W / 2.0) * (double)AMB_ZOOM_K;
+        *y = SCR_H / 2.0 + (fy - AMB_RENDER_H / 2.0) * (double)AMB_ZOOM_K;
         return;
     }
     float k = amb_world_scale();
-    *x = (lv_coord_t)(SCR_W / 2 + ((lon + 180.0) / 360.0 - 0.5) * 800.0 * k);
-    *y = (lv_coord_t)(40 + (SCR_H - 80) / 2 +
-                      ((90.0 - lat) / 180.0 - 0.5) * 400.0 * k);
+    *x = SCR_W / 2.0 + ((lon + 180.0) / 360.0 - 0.5) * 800.0 * k;
+    *y = 40.0 + (SCR_H - 80) / 2.0 +
+         ((90.0 - lat) / 180.0 - 0.5) * 400.0 * k;
+}
+
+static void amb_proj(double lat, double lon, lv_coord_t *x, lv_coord_t *y)
+{
+    double fx, fy;
+    amb_proj_f(lat, lon, &fx, &fy);
+    *x = (lv_coord_t)lround(fx);
+    *y = (lv_coord_t)lround(fy);
 }
 
 static void amb_proj_i(double lat, double lon, int *x, int *y)
@@ -4290,9 +4323,9 @@ static void render_ambient(void)
         double plat, plon;
         float ptrk;
         motion_get_pos(i, &plat, &plon, &ptrk);
-        lv_coord_t x, y;
-        amb_proj(plat, plon, &x, &y);
-        if (x < -14 || x > SCR_W + 14 || y < -14 || y > SCR_H + 14) {
+        double fx, fy;
+        amb_proj_f(plat, plon, &fx, &fy);
+        if (fx < -14.0 || fx > SCR_W + 14.0 || fy < -14.0 || fy > SCR_H + 14.0) {
             lv_obj_add_flag(s_amb_planes[i], LV_OBJ_FLAG_HIDDEN);
             if (s_amb_trails[i] != NULL) {
                 s_amb_trail_gfx[i].n = 0;
@@ -4300,6 +4333,8 @@ static void render_ambient(void)
             }
             continue;
         }
+        lv_coord_t x = (lv_coord_t)lround(fx);
+        lv_coord_t y = (lv_coord_t)lround(fy);
         bool sel = s_amb_sel_cs[0] && strcmp(s_all[i].callsign, s_amb_sel_cs) == 0;
         lv_color_t pcol = sel ? COL_SEL_PLANE : alt_color(s_all[i].alt_ft, s_all[i].ground);
         uint32_t lbl0_idx = s_amb_lbls[0] != NULL ? lv_obj_get_index(s_amb_lbls[0]) : 0;
@@ -4307,10 +4342,7 @@ static void render_ambient(void)
             static float tlat[TRAIL_LEN], tlon[TRAIL_LEN];
             static int16_t talt[TRAIL_LEN];
             int tn = trails_get_alt(s_all[i].hex, tlat, tlon, talt, TRAIL_LEN);
-            bool drop_head = amb_smooth_on && i < s_mot_count && s_mot[i].valid && s_mot[i].has_seg;
-            if (drop_head && tn > 0) {
-                tn--;
-            }
+            bool add_tip = amb_smooth_on && i < s_mot_count && s_mot[i].valid;
             lv_point_t *pts = s_amb_trail_pts[i];
             int16_t *alts = s_amb_trail_alt[i];
             int n = 0;
@@ -4325,7 +4357,7 @@ static void render_ambient(void)
                 alts[n] = talt[k];
                 n++;
             }
-            if (drop_head && n > 0 && n <= TRAIL_LEN) {
+            if (add_tip && n > 0 && n <= TRAIL_LEN) {
                 pts[n].x = x;
                 pts[n].y = y;
                 alts[n] = s_all[i].ground ? -1
@@ -4351,17 +4383,16 @@ static void render_ambient(void)
             s_amb_trail_gfx[i].n = 0;
             lv_obj_add_flag(s_amb_trails[i], LV_OBJ_FLAG_HIDDEN);
         }
-        img_src_if_changed(s_amb_planes[i], class_sprite(s_all[i].fcls));
-        obj_set_pos_if_changed(s_amb_planes[i], x - 14, y - 14);   /* UIZOOM keeps the 28px box */
-        img_set_angle_if_changed(s_amb_planes[i], (int16_t)(ptrk * 10));
-        img_recolor_if_changed(s_amb_planes[i], pcol);
+        float aang = (s_all[i].fcls == FSPR_BALLOON || s_all[i].fcls == FSPR_DRONE) ? 0.0f : ptrk;
+        plane_gfx_set(s_amb_planes[i], &s_amb_plane_gfx[i],
+                      class_sprite(s_all[i].fcls), pcol, (float)fx, (float)fy,
+                      aang, (float)UIZOOM(256) / 256.0f);
         if (sel && lbl0_idx >= 1) {
             uint32_t top = lbl0_idx - 1;
             if (lv_obj_get_index(s_amb_planes[i]) != top) {
                 lv_obj_move_to_index(s_amb_planes[i], (int32_t)top);
             }
         }
-        lv_obj_clear_flag(s_amb_planes[i], LV_OBJ_FLAG_HIDDEN);
     }
 
     /* static bottom-left info card: airport card OR tapped aircraft card */
@@ -4737,8 +4768,7 @@ static void amb_show(void)
         s_amb_trails[i] = trail_gfx_create(s_amb, &s_amb_trail_gfx[i]);
     }
     for (int i = 0; i < MAX_AIRCRAFT; i++) {
-        s_amb_planes[i] = plane_img(s_amb);
-        lv_obj_add_flag(s_amb_planes[i], LV_OBJ_FLAG_HIDDEN);
+        s_amb_planes[i] = plane_gfx_create(s_amb, &s_amb_plane_gfx[i]);
     }
     for (int i = 0; i < MAX_SHOWN; i++) {
         s_amb_lbls[i] = make_label(s_amb, UIFONT(&font_pl_14, &font_pl_8), COL_TEXT);
@@ -5854,27 +5884,25 @@ static void motion_tick_cb(lv_timer_t *timer)
             double lat, lon;
             float trk;
             motion_eval(&s_mot[i], now_ms, &lat, &lon, &trk);
-            lv_coord_t x, y;
-            amb_proj(lat, lon, &x, &y);
-            if (x < -14 || x > SCR_W + 14 || y < -14 || y > SCR_H + 14) {
+            double fx, fy;
+            amb_proj_f(lat, lon, &fx, &fy);
+            if (fx < -14.0 || fx > SCR_W + 14.0 || fy < -14.0 || fy > SCR_H + 14.0) {
                 lv_obj_add_flag(s_amb_planes[i], LV_OBJ_FLAG_HIDDEN);
                 if (s_amb_trails[i] != NULL) {
                     lv_obj_add_flag(s_amb_trails[i], LV_OBJ_FLAG_HIDDEN);
                 }
                 continue;
             }
-            obj_set_pos_if_changed(s_amb_planes[i], x - 14, y - 14);
-            img_set_angle_if_changed(s_amb_planes[i], (int16_t)(trk * 10));
-            lv_obj_clear_flag(s_amb_planes[i], LV_OBJ_FLAG_HIDDEN);
+            float aang = (s_all[i].fcls == FSPR_BALLOON || s_all[i].fcls == FSPR_DRONE) ? 0.0f : trk;
+            plane_gfx_move(s_amb_planes[i], &s_amb_plane_gfx[i], (float)fx, (float)fy, aang);
+            lv_coord_t x = (lv_coord_t)lround(fx);
+            lv_coord_t y = (lv_coord_t)lround(fy);
 
             if (s_amb_trail_n[i] >= 2 && s_amb_trails[i] != NULL && s_amb_trail_pts != NULL) {
                 lv_point_t *tip = &s_amb_trail_pts[i][s_amb_trail_n[i] - 1];
-                if (abs(x - tip->x) + abs(y - tip->y) >= 4) {
-                    tip->x = x;
-                    tip->y = y;
-                    trail_gfx_update(s_amb_trails[i], &s_amb_trail_gfx[i],
-                                     s_amb_trail_n[i], s_amb_trail_gfx[i].width,
-                                     s_amb_trail_gfx[i].opa);
+                if (abs(x - tip->x) + abs(y - tip->y) >= 2 &&
+                    abs(x - s_amb_trail_pts[i][s_amb_trail_n[i] - 2].x) <= SCR_W / 2) {
+                    trail_gfx_move_tip(s_amb_trails[i], &s_amb_trail_gfx[i], x, y);
                 }
             }
         }
@@ -5912,10 +5940,10 @@ static void motion_tick_cb(lv_timer_t *timer)
             double lat, lon;
             float trk;
             motion_eval(&s_mot[i], now_ms, &lat, &lon, &trk);
-            int x, y;
+            double fx, fy;
             if (map_mode) {
-                radar_project(lat, lon, &x, &y);
-                if (x < -14 || x > RADAR_W + 14 || y < -14 || y > RADAR_H + 14) {
+                radar_project_f(lat, lon, &fx, &fy);
+                if (fx < -14.0 || fx > RADAR_W + 14.0 || fy < -14.0 || fy > RADAR_H + 14.0) {
                     lv_obj_add_flag(s_radar_dots[i], LV_OBJ_FLAG_HIDDEN);
                     if (s_radar_trails[i] != NULL) {
                         lv_obj_add_flag(s_radar_trails[i], LV_OBJ_FLAG_HIDDEN);
@@ -5936,23 +5964,22 @@ static void motion_tick_cb(lv_timer_t *timer)
                     }
                     continue;
                 }
-                float frac = dnm / (float)radius_nm;
-                float rad = bdeg * (float)M_PI / 180.0f;
-                x = RADAR_CX + (int)(sinf(rad) * frac * RADAR_R);
-                y = RADAR_CY - (int)(cosf(rad) * frac * RADAR_R);
+                double frac = (double)dnm / (double)radius_nm;
+                double rad = (double)bdeg * (M_PI / 180.0);
+                fx = RADAR_CX + sin(rad) * frac * RADAR_R;
+                fy = RADAR_CY - cos(rad) * frac * RADAR_R;
             }
-            obj_set_pos_if_changed(s_radar_dots[i], x - 14, y - 14);
-            img_set_angle_if_changed(s_radar_dots[i], (int16_t)(trk * 10));
-            lv_obj_clear_flag(s_radar_dots[i], LV_OBJ_FLAG_HIDDEN);
+            float rang = (s_all[i].fcls == FSPR_BALLOON || s_all[i].fcls == FSPR_DRONE) ? 0.0f : trk;
+            plane_gfx_move(s_radar_dots[i], &s_radar_plane_gfx[i], (float)fx, (float)fy, rang);
+            int x = (int)lround(fx);
+            int y = (int)lround(fy);
 
             if (s_radar_trail_n[i] >= 2 && s_radar_trails[i] != NULL && s_radar_trail_pts != NULL) {
                 lv_point_t *tip = &s_radar_trail_pts[i][s_radar_trail_n[i] - 1];
-                if (abs(x - tip->x) + abs(y - tip->y) >= 4) {
-                    tip->x = (lv_coord_t)x;
-                    tip->y = (lv_coord_t)y;
-                    trail_gfx_update(s_radar_trails[i], &s_radar_trail_gfx[i],
-                                     s_radar_trail_n[i], s_radar_trail_gfx[i].width,
-                                     s_radar_trail_gfx[i].opa);
+                if (abs(x - tip->x) + abs(y - tip->y) >= 2 &&
+                    abs(x - s_radar_trail_pts[i][s_radar_trail_n[i] - 2].x) <= RADAR_W / 2) {
+                    trail_gfx_move_tip(s_radar_trails[i], &s_radar_trail_gfx[i],
+                                       (lv_coord_t)x, (lv_coord_t)y);
                 }
             }
         }

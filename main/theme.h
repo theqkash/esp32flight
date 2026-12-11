@@ -38,3 +38,22 @@ typedef struct {
 
 lv_obj_t *trail_gfx_create(lv_obj_t *parent, trail_gfx_t *g);
 void trail_gfx_update(lv_obj_t *obj, trail_gfx_t *g, uint8_t n, uint8_t width, lv_opa_t opa);
+/* Move only the live trail tip (pts[n-1]) and invalidate just the tiny last
+ * segment area instead of repainting the entire trail bounding box. */
+void trail_gfx_move_tip(lv_obj_t *obj, trail_gfx_t *g, lv_coord_t new_x, lv_coord_t new_y);
+
+/* Sub-pixel bilinear-filtered aircraft sprite renderer. Renders any monochrome
+ * LV_IMG_CF_TRUE_COLOR_ALPHA icon at exact floating-point (fx, fy) center and
+ * angle so slow or shallow-angle planes glide without integer pixel pops. */
+typedef struct {
+    const lv_img_dsc_t *src;
+    lv_color_t          color;
+    float               fx, fy;       /* sub-pixel center in parent coords */
+    float               angle_deg;    /* clockwise heading (deg) */
+    float               scale;        /* 1.0 = native 28x28 */
+} plane_gfx_t;
+
+lv_obj_t *plane_gfx_create(lv_obj_t *parent, plane_gfx_t *g);
+void plane_gfx_set(lv_obj_t *obj, plane_gfx_t *g, const lv_img_dsc_t *src,
+                   lv_color_t color, float fx, float fy, float angle_deg, float scale);
+void plane_gfx_move(lv_obj_t *obj, plane_gfx_t *g, float fx, float fy, float angle_deg);
