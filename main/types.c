@@ -65,6 +65,10 @@ bool types_lookup(const char *icao, char *out, size_t out_size)
             const char *v = p + klen + 1;
             const char *e = strchr(v, '\n');
             size_t n = e != NULL ? (size_t)(e - v) : strlen(v);
+            /* Strip trailing CR/spaces when types.tsv is checked out with CRLF on Windows. */
+            while (n > 0 && (v[n - 1] == '\r' || v[n - 1] == ' ')) {
+                n--;
+            }
             if (n >= out_size) {
                 n = out_size - 1;
             }
