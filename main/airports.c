@@ -172,7 +172,7 @@ static bool load_record(const apt_idx_t *e, airport_t *ap)
     size_t name_len = 0;
     {
         const char *e2 = fields[6];
-        while (*e2 != '\0' && *e2 != '\n') {
+        while (*e2 != '\0' && *e2 != '\n' && *e2 != '\r') {
             e2++;
         }
         name_len = (size_t)(e2 - fields[6]);

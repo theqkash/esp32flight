@@ -2172,12 +2172,12 @@ static void flight_card_create(flight_card_t *c, lv_obj_t *parent, int width, bo
     c->title = make_label(hdr, UIFONT(&font_pl_16, &font_pl_10),
                           dark_overlay ? lv_color_hex(0xffffff) : COL_TEXT);
     lv_obj_set_flex_grow(c->title, 1);
-    lv_label_set_long_mode(c->title, LV_LABEL_LONG_DOT);
+    lv_label_set_long_mode(c->title, LV_LABEL_LONG_WRAP);
     lv_label_set_text(c->title, "");
 
     c->route = make_label(c->box, UIFONT(&font_pl_14, &font_pl_8), COL_ACCENT);
     lv_obj_set_width(c->route, LV_PCT(100));
-    lv_label_set_long_mode(c->route, LV_LABEL_LONG_DOT);
+    lv_label_set_long_mode(c->route, LV_LABEL_LONG_WRAP);
     lv_label_set_text(c->route, "");
     lv_obj_add_flag(c->route, LV_OBJ_FLAG_HIDDEN);
 
@@ -2191,7 +2191,7 @@ static void flight_card_create(flight_card_t *c, lv_obj_t *parent, int width, bo
     c->stats = make_label(c->box, UIFONT(&font_pl_14, &font_pl_8),
                           dark_overlay ? lv_color_hex(0xc4cfdf) : COL_DIM);
     lv_obj_set_width(c->stats, LV_PCT(100));
-    lv_label_set_long_mode(c->stats, LV_LABEL_LONG_DOT);
+    lv_label_set_long_mode(c->stats, LV_LABEL_LONG_WRAP);
     lv_label_set_text(c->stats, "");
 }
 
