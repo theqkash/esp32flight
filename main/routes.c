@@ -246,7 +246,8 @@ static bool hexdb_airport(char *buf, const char *icao, airport_t *ap)
 /* Circuit breaker: since autumn 2026 the routeset endpoint answers 201
  * with an empty body, and on some networks it never connects (#60). Each
  * try still cost a TLS session and up to 5 s per lookup. After three
- * useless answers in a row it is skipped for 30 min, then tried again. */
+ * useless answers in a row it is skipped for 30 min, then tried again;
+ * a timeout skips it at once (routeset_timed_out). */
 #define ROUTESET_FAIL_LIMIT 3
 #define ROUTESET_PAUSE_US   (30LL * 60 * 1000000)
 static int s_routeset_fails;
@@ -266,6 +267,15 @@ static void routeset_result(bool useful)
     }
 }
 
+/* A timeout (no answer at all) pauses at once: each one held a route
+ * lookup, and with it the next position fetch, for about 9 s. */
+static void routeset_timed_out(void)
+{
+    s_routeset_fails = 0;
+    s_routeset_pause_until = esp_timer_get_time() + ROUTESET_PAUSE_US;
+    ESP_LOGW(TAG, "adsb.lol routeset timed out, paused for 30 min");
+}
+
 static void lol_routeset(char *buf, route_info_t *slot,
                          double ac_lat, double ac_lon, bool has_pos)
 {
@@ -283,9 +293,16 @@ static void lol_routeset(char *buf, route_info_t *slot,
                  slot->callsign);
     }
     buf[0] = '\0';
-    if (http_post_to_buffer_t("https://api.adsb.lol/api/0/routeset", body,
-                            buf, 8192, 5000) != ESP_OK) {
-        routeset_result(false);
+    esp_err_t perr = http_post_to_buffer_t("https://api.adsb.lol/api/0/routeset", body,
+                                           buf, 8192, 5000);
+    if (perr != ESP_OK) {
+        /* HTTP status answers are ESP_ERR_HTTP_BASE + status; anything
+         * else means the server never answered */
+        if (perr >= ESP_ERR_HTTP_BASE + 100 && perr < ESP_ERR_HTTP_BASE + 600) {
+            routeset_result(false);
+        } else {
+            routeset_timed_out();
+        }
         return;
     }
     cJSON *root = cJSON_Parse(buf);

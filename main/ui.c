@@ -299,12 +299,17 @@ static int s_all_count;
 
 /* Continuous velocity + damped error-blending motion estimator (active when
  * settings_get()->smooth_motion is enabled). Compensates incoming ADS-B fixes
- * by seen_pos_s, dead-reckons smoothly at real gs_kts/track (with gentle
- * coast-down past 10 s so late polls never freeze), and exponentially blends
+ * by seen_pos_s and fetch-to-render delay, dead-reckons smoothly at real
+ * gs_kts/track (with gentle coast-down past 20 s so a stale target stops),
+ * and exponentially blends
  * out position/heading residuals without Hermite S-curve wobble or reversal. */
 #define MOTION_TICK_MS        50      /* 20 Hz sub-pixel smooth glide */
-#define MOTION_COAST_FULL_S   10.0f   /* full-speed dead-reckoning window */
-#define MOTION_COAST_MAX_S    16.0f   /* smooth ease-out to stop by 16 s */
+/* Fixes arrive every 8 s nominally, but route lookups, slow or failing
+ * aggregators stretch a cycle to 12-20 s; a shorter full-speed window made
+ * planes slow down before each list update and then rush to catch up. */
+#define MOTION_COAST_FULL_S   20.0f   /* full-speed dead-reckoning window */
+#define MOTION_COAST_MAX_S    28.0f   /* smooth ease-out to stop by 28 s */
+#define MOTION_DELIVERY_MAX_S 8.0f    /* cap on fetch-to-render delay compensation */
 #define MOTION_ERR_TAU_S      3.0f    /* baseline position-error decay (s) */
 #define MOTION_ERR_TAU_MAX_S  8.0f    /* max stretched tau to avoid backing up */
 #define MOTION_TRK_TAU_S      1.8f    /* heading smoothing constant (s) */
@@ -422,7 +427,6 @@ static void motion_eval(motion_state_t *m, int64_t now_ms,
 
 static void motion_sync_from_all(int64_t fetched_at_ms)
 {
-    (void)fetched_at_ms;
     static motion_state_t prev[MAX_AIRCRAFT];
     int prev_n = s_mot_count;
     if (prev_n > 0) {
@@ -431,6 +435,14 @@ static void motion_sync_from_all(int64_t fetched_at_ms)
 
     int64_t now_ms = esp_timer_get_time() / 1000;
     bool smooth_on = settings_get()->smooth_motion;
+    /* Time from parsing the reply to this render (union pass, filters). */
+    float delivery_s = 0.0f;
+    if (fetched_at_ms > 0 && now_ms > fetched_at_ms) {
+        delivery_s = (float)(now_ms - fetched_at_ms) * 0.001f;
+        if (delivery_s > MOTION_DELIVERY_MAX_S) {
+            delivery_s = MOTION_DELIVERY_MAX_S;
+        }
+    }
 
     s_mot_count = s_all_count;
     for (int i = 0; i < s_all_count; i++) {
@@ -462,8 +474,9 @@ static void motion_sync_from_all(int64_t fetched_at_ms)
             gs_mps = 350.0f;
         }
 
-        /* Compensate fix forward by seen_pos_s (capped to 4 s) so ref_lat/lon
-         * represents the aircraft's current position at poll arrival. */
+        /* Compensate fix forward by seen_pos_s (capped to 4 s) plus the
+         * fetch-to-render delay, so ref_lat/lon represents the aircraft's
+         * current position at this render. */
         double cos_lat = cos(t->lat * (M_PI / 180.0));
         if (cos_lat < 0.05) cos_lat = 0.05;
         double ref_lat = t->lat;
@@ -471,6 +484,7 @@ static void motion_sync_from_all(int64_t fetched_at_ms)
         float age = t->seen_pos_s;
         if (age < 0.0f) age = 0.0f;
         if (age > 4.0f) age = 4.0f;
+        age += delivery_s;
         if (smooth_on && gs_mps > 1.0f && age > 0.05f) {
             double r = (double)t->track * (M_PI / 180.0);
             double dist_m = (double)gs_mps * (double)age;
