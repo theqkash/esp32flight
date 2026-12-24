@@ -54,6 +54,10 @@ static const char *TAG = "flight_task";
 
 /* New adsbdb lookups per poll cycle - keep the free service happy. */
 #define MAX_ROUTE_LOOKUPS_PER_CYCLE 8
+/* No new route/airline lookup starts this long into a cycle: the rest
+ * waits for the next one, so the next position fetch stays on its 8 s
+ * beat instead of slipping to 12-15 s while routes fill in. */
+#define LOOKUP_BUDGET_MS 6000
 /* Only resolve routes for the closest N aircraft. */
 #define ROUTE_LOOKUP_TOP_N MAX_AIRCRAFT
 
@@ -693,12 +697,124 @@ static void track_events(const char *id, const aircraft_t *ac)
 
 static volatile double s_x_lat, s_x_lon;
 
+/* Header weather, METAR/TAF station and the daily update check live in the
+ * extras task. s_wx is shared with the flight task (web state). */
+static weather_t s_wx;
+static char s_metar_station[5];
+static portMUX_TYPE s_hk_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool s_wx_refresh;   /* fetch weather on the next round */
+
+static void weather_snapshot(weather_t *out)
+{
+    portENTER_CRITICAL(&s_hk_mux);
+    *out = s_wx;
+    portEXIT_CRITICAL(&s_hk_mux);
+}
+
+static void housekeeping_set_station(double lat, double lon)
+{
+    char st[5] = "";
+    airports_nearest(lat, lon, st);
+    portENTER_CRITICAL(&s_hk_mux);
+    memcpy(s_metar_station, st, sizeof(s_metar_station));
+    portEXIT_CRITICAL(&s_hk_mux);
+    s_wx_refresh = true;
+}
+
+static void housekeeping_poll(double lat, double lon)
+{
+    static int64_t last_update_check_ms = -1;
+    static int64_t last_weather_ms = -1;
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    if (last_update_check_ms < 0 || now_ms - last_update_check_ms > 24LL * 3600 * 1000) {
+        check_updates();
+        last_update_check_ms = now_ms;
+    }
+    if (s_wx_refresh) {
+        s_wx_refresh = false;
+        last_weather_ms = -1;
+    }
+    /* Weather for the header, refreshed every 15 min */
+    now_ms = esp_timer_get_time() / 1000;
+    if (last_weather_ms >= 0 && now_ms - last_weather_ms <= 15 * 60 * 1000) {
+        return;
+    }
+    weather_t wx;
+    weather_snapshot(&wx);
+    bool wx_fetched = weather_fetch(lat, lon, &wx) == ESP_OK;
+    if (wx_fetched) {
+        portENTER_CRITICAL(&s_hk_mux);
+        s_wx = wx;
+        portEXIT_CRITICAL(&s_hk_mux);
+        /* Daylight saving: the home offset was only looked up at
+         * boot, so the clock stayed an hour off after the change
+         * until a restart. The weather answer carries today's
+         * offset; follow it within 15 min. */
+        if (wx.has_offset &&
+            (!tz_home_known() || wx.utc_offset_s != tz_home_offset())) {
+            ESP_LOGI(TAG, "home UTC offset now %d s", wx.utc_offset_s);
+            tz_set_home_offset(wx.utc_offset_s);
+        }
+        char wbuf[96];
+        bool fahr = settings_get()->temp_f;
+        float temp = fahr ? wx.temp_c * 9.0f / 5.0f + 32.0f : wx.temp_c;
+        /* wind before the description so truncation trims words, not data */
+        snprintf(wbuf, sizeof(wbuf), "%s %.0f\xC2\xB0%s  \xEF\x9C\xAE %s %.0f  %s",
+                 weather_icon_str(wx.code), (double)temp, fahr ? "F" : "C",
+                 wx.wind_dir_deg >= 0 ? lang_compass(wx.wind_dir_deg) : "",
+                 units_wind(wx.wind_kmh), lang_weather_desc(wx.code));
+        if (lvgl_port_lock(1000)) {
+            ui_set_weather(wbuf);
+            lvgl_port_unlock();
+        }
+    }
+    char station[5];
+    portENTER_CRITICAL(&s_hk_mux);
+    memcpy(station, s_metar_station, sizeof(station));
+    portEXIT_CRITICAL(&s_hk_mux);
+    if (station[0] != '\0') {
+        metar_fetch(station);
+        if (settings_get()->taf_enabled) {
+            taf_fetch(station);
+        }
+    }
+    /* a failed fetch (Wi-Fi blip, API hiccup) retries in 2 min
+     * instead of leaving the header without weather for 15 */
+    last_weather_ms = wx_fetched ? now_ms : now_ms - 13 * 60 * 1000;
+}
+
+/* Daily history file on the flash filesystem: stays on the flight task
+ * (internal-RAM stack); the extras task stack is in PSRAM. */
+static void dailystats_poll(void)
+{
+    static int64_t last_ms = -1;
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    if (last_ms >= 0 && now_ms - last_ms <= 15 * 60 * 1000) {
+        return;
+    }
+    time_t dnow = time(NULL);
+    if (dnow <= 1600000000) {
+        return;   /* no SNTP time yet: retry next cycle */
+    }
+    last_ms = now_ms;
+    time_t l = dnow + (tz_home_known() ? tz_home_offset() : 0);
+    struct tm tm;
+    gmtime_r(&l, &tm);
+    char date[24];
+    snprintf(date, sizeof(date), "%04d-%02d-%02d",
+             (tm.tm_year + 1900) % 10000, (tm.tm_mon + 1) % 100,
+             tm.tm_mday % 100);
+    dailystats_update(date, s_stats.unique, s_stats.max_alt_ft,
+                      (int)s_stats.max_gs_kt, (int)s_stats.max_dist_km);
+}
+
 static void extras_task(void *arg)
 {
     (void)arg;
     for (;;) {
         double lat = s_x_lat, lon = s_x_lon;
         int64_t t0 = esp_timer_get_time();
+        housekeeping_poll(lat, lon);
         extras_poll(lat, lon);
         sky_poll(lat, lon);
         ships_poll(lat, lon);
@@ -784,8 +900,7 @@ static void flight_task(void *arg)
     }
     airspace_preload(lat, lon);   /* stored outlines show at once */
 
-    static char metar_station[5];
-    airports_nearest(lat, lon, metar_station);
+    housekeeping_set_station(lat, lon);
 
     mqtt_pub_start();
 
@@ -802,13 +917,11 @@ static void flight_task(void *arg)
     /* First cycle goes straight to the aircraft fetch: the update check,
      * weather and METAR are each a 1-3 s TLS handshake, and running them
      * first kept the screen on "waiting for aircraft" for a minute. They
-     * start on the next cycle, once planes are up (or after 3 dry runs). */
+     * run in the extras task, started once planes are up (or after 3 dry
+     * runs). */
     bool primed = false;
     bool first_shown = false;
     int fetch_attempts = 0;
-    int64_t last_weather_ms = -1;
-    int64_t last_update_check_ms = -1;
-    static weather_t wx;
 #ifdef APKFLIGHT
     /* App build applies settings live (no restart): re-resolve location and
      * radius whenever the settings screen saves. */
@@ -848,11 +961,10 @@ static void flight_task(void *arg)
                     ui_set_home(lat, lon);
                     lvgl_port_unlock();
                 }
-                airports_nearest(lat, lon, metar_station);
-                last_weather_ms = -1;   /* refresh weather for the new spot */
+                housekeeping_set_station(lat, lon);   /* weather for the new spot too */
             }
             radius_nm = settings_get()->radius_nm;
-            last_weather_ms = -1;
+            s_wx_refresh = true;
         }
 #endif
         /* Fetch wide enough to fill the entire 1024x600 map rectangle (corners
@@ -870,8 +982,8 @@ static void flight_task(void *arg)
         if (fetch_radius_nm < radius_nm) {
             fetch_radius_nm = radius_nm;
         }
-        /* Aircraft first: everything else (weather, layers, update check)
-         * runs after the fetch + render, so it can never delay positions. */
+        /* Aircraft first: weather, layers and the update check run in the
+         * extras task, so they can never delay positions. */
         esp_err_t err = flight_fetch_nearby(lat, lon, fetch_radius_nm, list);
         if (err != ESP_OK && fetch_radius_nm > radius_nm) {
             err = flight_fetch_nearby(lat, lon, radius_nm, list);
@@ -897,6 +1009,7 @@ static void flight_task(void *arg)
                     if (s_track_found) {
                         list->ac[0] = tac;
                         list->count = 1;
+                        list->fetched_at_ms = esp_timer_get_time() / 1000;
                         err = ESP_OK;
                     } else {
                         s_track_next_ms = tick_ms + 60000;
@@ -993,12 +1106,17 @@ static void flight_task(void *arg)
                     lvgl_port_unlock();
                 }
                 list->count = in_rad_count;
+                weather_t wx;
+                weather_snapshot(&wx);
                 publish_web_state(list, &wx, lat, lon, city, radius_nm);
                 list->count = full_count;
             }
 
             int lookups = 0;
             for (int i = 0; i < top && lookups < MAX_ROUTE_LOOKUPS_PER_CYCLE; i++) {
+                if (esp_timer_get_time() / 1000 - tick_ms > LOOKUP_BUDGET_MS) {
+                    break;
+                }
                 const char *cs = list->ac[i].callsign;
                 if (cs[0] != '\0' && routes_get_cached(cs) == NULL) {
                     routes_fetch(cs, list->ac[i].lat, list->ac[i].lon, list->ac[i].has_pos,
@@ -1014,6 +1132,9 @@ static void flight_task(void *arg)
             /* Airline full names for prefixes the route DBs didn't name */
             int alookups = 0;
             for (int i = 0; i < top; i++) {
+                if (esp_timer_get_time() / 1000 - tick_ms > LOOKUP_BUDGET_MS) {
+                    break;
+                }
                 const char *cs = list->ac[i].callsign;
                 if (!flight_is_airline(&list->ac[i])) {
                     continue;
@@ -1128,6 +1249,8 @@ static void flight_task(void *arg)
              * repeat only when enrichment could have changed anything */
             list->count = in_rad_count;
             if (!early_render || lookups > 0) {
+                weather_t wx;
+                weather_snapshot(&wx);
                 publish_web_state(list, &wx, lat, lon, city, radius_nm);
             }
 
@@ -1163,65 +1286,13 @@ static void flight_task(void *arg)
             }
         }
 
-        /* Housekeeping after the aircraft are on screen (still gated by
-         * primed so a dead link does not starve the first fetch retries). */
-        if (primed && (last_update_check_ms < 0 || tick_ms - last_update_check_ms > 24LL * 3600 * 1000)) {
-            check_updates();
-            last_update_check_ms = tick_ms;
-        }
-        /* Weather for the header, refreshed every 15 min */
-        int64_t now_ms = esp_timer_get_time() / 1000;
-        if (primed && (last_weather_ms < 0 || now_ms - last_weather_ms > 15 * 60 * 1000)) {
-            bool wx_fetched = weather_fetch(lat, lon, &wx) == ESP_OK;
-            if (wx_fetched) {
-                /* Daylight saving: the home offset was only looked up at
-                 * boot, so the clock stayed an hour off after the change
-                 * until a restart. The weather answer carries today's
-                 * offset; follow it within 15 min. */
-                if (wx.has_offset &&
-                    (!tz_home_known() || wx.utc_offset_s != tz_home_offset())) {
-                    ESP_LOGI(TAG, "home UTC offset now %d s", wx.utc_offset_s);
-                    tz_set_home_offset(wx.utc_offset_s);
-                }
-                char wbuf[96];
-                bool fahr = settings_get()->temp_f;
-                float temp = fahr ? wx.temp_c * 9.0f / 5.0f + 32.0f : wx.temp_c;
-                /* wind before the description so truncation trims words, not data */
-                snprintf(wbuf, sizeof(wbuf), "%s %.0f\xC2\xB0%s  \xEF\x9C\xAE %s %.0f  %s",
-                         weather_icon_str(wx.code), (double)temp, fahr ? "F" : "C",
-                         wx.wind_dir_deg >= 0 ? lang_compass(wx.wind_dir_deg) : "",
-                         units_wind(wx.wind_kmh), lang_weather_desc(wx.code));
-                if (lvgl_port_lock(1000)) {
-                    ui_set_weather(wbuf);
-                    lvgl_port_unlock();
-                }
-            }
-            if (metar_station[0] != '\0') {
-                metar_fetch(metar_station);
-                if (settings_get()->taf_enabled) {
-                    taf_fetch(metar_station);
-                }
-            }
-            time_t dnow = time(NULL);
-            if (dnow > 1600000000) {
-                time_t l = dnow + (tz_home_known() ? tz_home_offset() : 0);
-                struct tm tm;
-                gmtime_r(&l, &tm);
-                char date[24];
-                snprintf(date, sizeof(date), "%04d-%02d-%02d",
-                         (tm.tm_year + 1900) % 10000, (tm.tm_mon + 1) % 100,
-                         tm.tm_mday % 100);
-                dailystats_update(date, s_stats.unique, s_stats.max_alt_ft,
-                                  (int)s_stats.max_gs_kt, (int)s_stats.max_dist_km);
-            }
-            /* a failed fetch (Wi-Fi blip, API hiccup) retries in 2 min
-             * instead of leaving the header without weather for 15 */
-            last_weather_ms = wx_fetched ? now_ms : now_ms - 13 * 60 * 1000;
-        }
         if (primed) {
+            dailystats_poll();
             /* the optional layers run in their own task: their first
              * fetches (ISS elements, sondes, satellites) took 90 s on an
-             * S3 and the planes stood still meanwhile */
+             * S3 and the planes stood still meanwhile. Weather, METAR/TAF
+             * and the update check run there too, so their TLS handshakes
+             * never hold back the next position fetch. */
             s_x_lat = lat;
             s_x_lon = lon;
             extras_task_start();

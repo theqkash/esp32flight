@@ -423,10 +423,38 @@ static int union_into(aircraft_list_t *out, const aircraft_list_t *extra)
 /* Park a source that refused us at the HTTP level instead of asking it
  * again every cycle. airplanes.live closed its public API in Sept 2026
  * (403 "contact us" for non-feeders), so a 401/403 parks for 6 h; a 429
- * rate limit for 5 min. Transport errors are not parked: weak Wi-Fi
- * recovers on its own. */
+ * rate limit for 5 min. Transport timeouts are parked only while another
+ * source answers (see park_timed_out), so a Wi-Fi outage parks nothing. */
 #define N_SOURCES 3
 static int64_t s_parked_until_ms[N_SOURCES];
+
+/* A hanging aggregator costs its full timeout (up to 12 s) every cycle
+ * and the planes stall between fixes. Park it on the first timeout seen
+ * while another source answered, doubling the hold each time it is still
+ * dead after the park (2, 4, 8, 16, 30 min); a good answer resets it. */
+#define TIMEOUT_PARK_MIN_MS (2LL * 60 * 1000)
+#define TIMEOUT_PARK_MAX_MS (30LL * 60 * 1000)
+static int64_t s_timeout_park_ms[N_SOURCES];
+
+static void park_timed_out(int src, int64_t now_ms)
+{
+    int64_t hold = s_timeout_park_ms[src] > 0 ? s_timeout_park_ms[src] * 2
+                                              : TIMEOUT_PARK_MIN_MS;
+    if (hold > TIMEOUT_PARK_MAX_MS) {
+        hold = TIMEOUT_PARK_MAX_MS;
+    }
+    s_timeout_park_ms[src] = hold;
+    s_parked_until_ms[src] = now_ms + hold;
+    ESP_LOGW(TAG, "source %d timed out, parked for %d min", src, (int)(hold / 60000));
+}
+
+static bool is_transport_error(esp_err_t err)
+{
+    /* not an HTTP status answer (ESP_ERR_HTTP_BASE + status) and not a
+     * truncated reply (ESP_ERR_NO_MEM: too much traffic, not a dead host) */
+    return err != ESP_OK && err != ESP_ERR_NO_MEM &&
+           !(err >= ESP_ERR_HTTP_BASE + 100 && err < ESP_ERR_HTTP_BASE + 600);
+}
 
 static void park_if_refused(int src, esp_err_t err, int64_t now_ms)
 {
@@ -485,6 +513,7 @@ static esp_err_t fetch_internet(double lat, double lon, int radius_nm,
      * handshake and the boot screen is waiting. MLAT-only targets join
      * one cycle later and stay (the union runs every cycle after). */
     static bool s_first_fetch = true;
+    bool net_failed[N_SOURCES] = { false };
     int64_t now_ms = esp_timer_get_time() / 1000;
     esp_err_t err = ESP_FAIL;
     for (int i = 0; i < N_SOURCES; i++) {
@@ -497,10 +526,17 @@ static esp_err_t fetch_internet(double lat, double lon, int radius_nm,
          * connection per host instead of a fresh handshake every cycle */
         err = http_get_keepalive(i, url, buf, FETCH_BUF_SIZE, NULL);
         park_if_refused(i, err, now_ms);
+        net_failed[i] = is_transport_error(err);
         if (err == ESP_OK) {
             err = parse_point_response(buf, lat, lon, out);
         }
         if (err == ESP_OK) {
+            s_timeout_park_ms[i] = 0;
+            for (int k = 0; k < N_SOURCES; k++) {
+                if (net_failed[k]) {
+                    park_timed_out(k, now_ms);
+                }
+            }
             /* Union with every other aggregator: each network runs its
              * own MLAT feeders, so a target one cannot multilaterate is
              * often present elsewhere. */
@@ -510,7 +546,8 @@ static esp_err_t fetch_internet(double lat, double lon, int radius_nm,
                  * stall the whole cycle. 5 s for the pass, 4 s per request. */
                 int64_t union_start_ms = esp_timer_get_time() / 1000;
                 for (int j = 0; extra != NULL && j < N_SOURCES; j++) {
-                    if (j == i || !source_due(j, now_ms)) {
+                    /* a source that just timed out would only time out again */
+                    if (j == i || net_failed[j] || !source_due(j, now_ms)) {
                         continue;
                     }
                     if (esp_timer_get_time() / 1000 - union_start_ms > 5000) {
@@ -521,9 +558,13 @@ static esp_err_t fetch_internet(double lat, double lon, int radius_nm,
                     snprintf(url2, sizeof(url2), src_fmt[j], lat, lon, radius_nm);
                     esp_err_t jerr = http_get_keepalive_t(j, url2, buf, FETCH_BUF_SIZE, NULL, 4000);
                     park_if_refused(j, jerr, now_ms);
+                    if (is_transport_error(jerr)) {
+                        park_timed_out(j, now_ms);   /* source i answered meanwhile */
+                    }
                     if (jerr != ESP_OK || parse_point_response(buf, lat, lon, extra) != ESP_OK) {
                         continue;
                     }
+                    s_timeout_park_ms[j] = 0;
                     int added = union_into(out, extra);
                     if (added > 0) {
                         ESP_LOGI(TAG, "merged %d extra aircraft from source %d", added, j);
@@ -621,7 +662,8 @@ esp_err_t flight_fetch_nearby(double lat, double lon, int radius_nm, aircraft_li
             }
             localize_and_filter(out, lat, lon, radius_nm);
             qsort(out->ac, out->count, sizeof(aircraft_t), cmp_by_dist);
-            out->fetched_at_ms = esp_timer_get_time() / 1000;
+            /* fetched_at_ms stays the local parse time: the internet merge
+             * above must not make the receiver's positions look fresher */
             return ESP_OK;
         }
         ESP_LOGW(TAG, "local receiver failed (%s), falling back to internet",
@@ -630,9 +672,10 @@ esp_err_t flight_fetch_nearby(double lat, double lon, int radius_nm, aircraft_li
 
     esp_err_t err = fetch_internet(lat, lon, radius_nm, out, buf);
     if (err == ESP_OK) {
+        /* fetched_at_ms is the primary source's parse time, set before the
+         * union pass, so the motion estimator can age positions correctly */
         localize_and_filter(out, lat, lon, radius_nm);
         qsort(out->ac, out->count, sizeof(aircraft_t), cmp_by_dist);
-        out->fetched_at_ms = esp_timer_get_time() / 1000;
     }
     return err;
 }
