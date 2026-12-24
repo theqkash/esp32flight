@@ -1,4 +1,5 @@
 #include "flight_task.h"
+#include "units.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1114,7 +1115,7 @@ static void flight_task(void *arg)
             } else {
                 snprintf(status, sizeof(status), L()->status_fmt,
                          city[0] ? city : "home", list->count,
-                         (int)(radius_nm * 1.852));
+                         (int)(units_dist(radius_nm * 1.852) + 0.5), units_dist_unit());
             }
             list->count = full_count;
             if (lvgl_port_lock(2000)) {
@@ -1189,7 +1190,7 @@ static void flight_task(void *arg)
                 snprintf(wbuf, sizeof(wbuf), "%s %.0f\xC2\xB0%s  \xEF\x9C\xAE %s %.0f  %s",
                          weather_icon_str(wx.code), (double)temp, fahr ? "F" : "C",
                          wx.wind_dir_deg >= 0 ? lang_compass(wx.wind_dir_deg) : "",
-                         (double)wx.wind_kmh, lang_weather_desc(wx.code));
+                         units_wind(wx.wind_kmh), lang_weather_desc(wx.code));
                 if (lvgl_port_lock(1000)) {
                     ui_set_weather(wbuf);
                     lvgl_port_unlock();

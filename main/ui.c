@@ -941,10 +941,10 @@ static void ship_popup_show(const ship_t *sh)
     lv_label_set_text(s_ship_pop_sub, sub);
     char info[160];
     snprintf(info, sizeof(info),
-             "%.1f kt   %d\xC2\xB0 %s   %.1f km\n"
+             "%.1f kt   %d\xC2\xB0 %s   %.1f %s\n"
              "MMSI %lu\n%.4f, %.4f",
              (double)sh->sog_kt, (int)sh->cog_deg, lang_compass((int)sh->cog_deg),
-             (double)sh->dist_km, (unsigned long)sh->mmsi, sh->lat, sh->lon);
+             units_dist(sh->dist_km), units_dist_unit(), (unsigned long)sh->mmsi, sh->lat, sh->lon);
     lv_label_set_text(s_ship_pop_info, info);
     lv_obj_clear_flag(s_ship_pop, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_ship_pop);
@@ -1904,19 +1904,19 @@ static void render_map_panel(void)
         char eta[40];
         format_eta(eta, sizeof(eta), remaining, ac->gs_kts);
         char ua[20], us[20];
-        snprintf(buf, sizeof(buf), "%s   %s   %d%%, %.0f km to go   %s",
+        snprintf(buf, sizeof(buf), "%s   %s   %d%%, %.0f %s to go   %s",
                  units_alt(ac->alt_baro_ft, ua, sizeof(ua)),
                  units_speed(ac->gs_kts, us, sizeof(us)),
-                 (int)(prog * 100.0), remaining, eta);
+                 (int)(prog * 100.0), units_dist(remaining), units_dist_unit(), eta);
         lv_label_set_text(s_mb_stats, buf);
     } else {
         lv_label_set_text(s_mb_route, L()->route_unknown);
         lv_bar_set_value(s_mb_bar, 0, LV_ANIM_OFF);
         char ua[20], us[20];
-        snprintf(buf, sizeof(buf), "%s   %s   %.1f km away",
+        snprintf(buf, sizeof(buf), "%s   %s   %.1f %s away",
                  units_alt(ac->alt_baro_ft, ua, sizeof(ua)),
                  units_speed(ac->gs_kts, us, sizeof(us)),
-                 ac->dist_nm >= 0 ? ac->dist_nm * 1.852 : 0.0);
+                 units_dist(ac->dist_nm >= 0 ? ac->dist_nm * 1.852 : 0.0), units_dist_unit());
         lv_label_set_text(s_mb_stats, buf);
     }
 }
@@ -2278,13 +2278,15 @@ static void flight_card_update(flight_card_t *c, const char *callsign,
             char eta[40];
             format_eta(eta, sizeof(eta), remaining, gs_kts);
             if (on_ground) {
-                snprintf(sbuf, sizeof(sbuf), "%s   %d%%, %.0f km to go%s%s",
-                         L()->ground, pct, remaining, eta[0] ? "   " : "", eta);
+                snprintf(sbuf, sizeof(sbuf), "%s   %d%%, %.0f %s to go%s%s",
+                         L()->ground, pct, units_dist(remaining), units_dist_unit(),
+                         eta[0] ? "   " : "", eta);
             } else {
-                snprintf(sbuf, sizeof(sbuf), "%s   %s   %d%%, %.0f km to go%s%s",
+                snprintf(sbuf, sizeof(sbuf), "%s   %s   %d%%, %.0f %s to go%s%s",
                          units_alt(alt_ft, ua, sizeof(ua)),
                          units_speed(gs_kts, us, sizeof(us)),
-                         pct, remaining, eta[0] ? "   " : "", eta);
+                         pct, units_dist(remaining), units_dist_unit(),
+                         eta[0] ? "   " : "", eta);
             }
         } else {
             lv_obj_add_flag(c->bar, LV_OBJ_FLAG_HIDDEN);
@@ -2295,12 +2297,13 @@ static void flight_card_update(flight_card_t *c, const char *callsign,
         lv_obj_add_flag(c->route, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(c->bar, LV_OBJ_FLAG_HIDDEN);
         if (on_ground) {
-            snprintf(sbuf, sizeof(sbuf), "%s   %.1f km", L()->ground, dist_nm * 1.852);
+            snprintf(sbuf, sizeof(sbuf), "%s   %.1f %s", L()->ground,
+                     units_dist(dist_nm * 1.852), units_dist_unit());
         } else {
-            snprintf(sbuf, sizeof(sbuf), "%s   %s   %.1f km",
+            snprintf(sbuf, sizeof(sbuf), "%s   %s   %.1f %s",
                      units_alt(alt_ft, ua, sizeof(ua)),
                      units_speed(gs_kts, us, sizeof(us)),
-                     dist_nm * 1.852);
+                     units_dist(dist_nm * 1.852), units_dist_unit());
         }
     }
     label_set_if_changed(c->stats, sbuf);
@@ -2822,7 +2825,8 @@ static void apt_card_update(apt_card_t *c, const char *icao, double fallback_lat
     size_t so = 0;
     if (s_home_ok) {
         double km = geo_haversine_km(s_home_lat, s_home_lon, s_det_ap.lat, s_det_ap.lon);
-        so += (size_t)snprintf(sub + so, sizeof(sub) - so, "%.0f km", km);
+        so += (size_t)snprintf(sub + so, sizeof(sub) - so, "%.0f %s",
+                               units_dist(km), units_dist_unit());
     }
     if (wx != NULL && wx->wx.has_elev) {
         so += (size_t)snprintf(sub + so, sizeof(sub) - so, "%sElevation %d m",
@@ -2859,11 +2863,12 @@ static void apt_card_update(apt_card_t *c, const char *icao, double fallback_lat
         }
         if (wx->wx.wind_kmh >= 1.0f && mo + 28 < sizeof(mbuf)) {
             if (wx->wx.wind_dir_deg >= 0) {
-                snprintf(mbuf + mo, sizeof(mbuf) - mo, " \xC2\xB7 Wind %.0f km/h %s",
-                         (double)wx->wx.wind_kmh, lang_compass(wx->wx.wind_dir_deg));
+                snprintf(mbuf + mo, sizeof(mbuf) - mo, " \xC2\xB7 Wind %.0f %s %s",
+                         units_wind(wx->wx.wind_kmh), units_wind_unit(),
+                         lang_compass(wx->wx.wind_dir_deg));
             } else {
-                snprintf(mbuf + mo, sizeof(mbuf) - mo, " \xC2\xB7 Wind %.0f km/h",
-                         (double)wx->wx.wind_kmh);
+                snprintf(mbuf + mo, sizeof(mbuf) - mo, " \xC2\xB7 Wind %.0f %s",
+                         units_wind(wx->wx.wind_kmh), units_wind_unit());
             }
         }
     } else if (loading) {
@@ -3322,10 +3327,10 @@ static void ship_group_cb(lv_event_t *e)
         lv_obj_align(nm, LV_ALIGN_LEFT_MID, 0, 0);
         lv_obj_t *inf = make_label(row, UIFONT(&font_pl_14, &font_pl_8), COL_DIM);
         char ib[52], us[20];
-        snprintf(ib, sizeof(ib), "%s  %s  %.1f km",
+        snprintf(ib, sizeof(ib), "%s  %s  %.1f %s",
                  ship_type_word(s_pop_ships[k].stype),
                  units_speed(s_pop_ships[k].sog_kt, us, sizeof(us)),
-                 (double)s_pop_ships[k].dist_km);
+                 units_dist(s_pop_ships[k].dist_km), units_dist_unit());
         lv_label_set_text(inf, ib);
         lv_obj_align(inf, LV_ALIGN_RIGHT_MID, 0, 0);
     }
@@ -3626,7 +3631,8 @@ static void render_radar_panel(void)
         lv_obj_add_flag(s_radar_rings[0], LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_radar_rings[1], LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_pos(s_radar_home, hx - UISX(5), hy - UISY(5));
-        lv_label_set_text_fmt(s_radar_range, "%d km", (int)(radius_nm * 1.852));
+        lv_label_set_text_fmt(s_radar_range, "%d %s",
+                              (int)(units_dist(radius_nm * 1.852) + 0.5), units_dist_unit());
     } else {
         lv_obj_add_flag(s_radar_img, LV_OBJ_FLAG_HIDDEN);
         for (int i = 0; i < 3; i++) {
@@ -5613,7 +5619,8 @@ static void render_stats_panel(void)
     lv_label_set_text(s_sv_vals[1], buf);
     units_speed(s_stats_snap.max_gs_kt, buf, sizeof(buf));
     lv_label_set_text(s_sv_vals[2], buf);
-    snprintf(buf, sizeof(buf), "%.0f km", (double)s_stats_snap.max_dist_km);
+    snprintf(buf, sizeof(buf), "%.0f %s", units_dist(s_stats_snap.max_dist_km),
+             units_dist_unit());
     lv_label_set_text(s_sv_vals[3], buf);
 
     uint16_t maxv = 1;
@@ -5815,14 +5822,22 @@ static void build_detail(lv_obj_t *scr)
     /* Stats grid */
     lv_obj_t *grid = lv_obj_create(s_detail_content);
     lv_obj_set_size(grid, DTL_W + UISX(10), s_big ? UISY(172) : UISY(130));
-    lv_obj_set_pos(grid, 0, (s_big ? UISY(252) : UISY(238)) + DTL_Y3);
+    /* the big tier on the 7B's short slack: the grid moves up into the
+     * gap above it, so the squawk line below still fits (#81) */
+    const lv_coord_t grid_y = (s_big ? UISY(252) - (DTL_VEXT < 160 ? UISY(16) : 0)
+                                     : UISY(238)) + DTL_Y3;
+    lv_obj_set_pos(grid, 0, grid_y);
     lv_obj_set_style_bg_opa(grid, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(grid, 0, 0);
     lv_obj_set_style_pad_all(grid, 0, 0);
     lv_obj_clear_flag(grid, LV_OBJ_FLAG_SCROLLABLE);
 
     s_extra_label = make_label(s_detail_content, s_f_small, COL_DIM);
-    lv_obj_set_pos(s_extra_label, 0, UISY(378) + DTL_VEXT);
+    /* the big tier's taller grid reaches past the design line: on the
+     * 7B (120 px of slack) the squawk line sat on the second row of
+     * boxes (#81). Below the grid instead. */
+    lv_obj_set_pos(s_extra_label, 0,
+                   s_big ? grid_y + UISY(172) + UISY(2) : UISY(378) + DTL_VEXT);
     lv_obj_set_width(s_extra_label, DTL_W);
     lv_label_set_long_mode(s_extra_label, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_anim_speed(s_extra_label, 12, 0);
@@ -6144,7 +6159,7 @@ void ui_flyover_banner(const char *callsign, int eta_min, double cpa_km)
 
     lv_obj_t *l = make_label(s_flyover_banner, UIFONT(&font_pl_16, &font_pl_10), lv_color_hex(0xffffff));
     char cpa[64], txt[96];
-    snprintf(cpa, sizeof(cpa), L()->cpa_fmt, eta_min, cpa_km);
+    snprintf(cpa, sizeof(cpa), L()->cpa_fmt, eta_min, units_dist(cpa_km), units_dist_unit());
     snprintf(txt, sizeof(txt), LV_SYMBOL_EYE_OPEN "  %s  \xC2\xB7  %s", callsign, cpa);
     lv_label_set_text(l, txt);
     lv_obj_center(l);
@@ -6266,7 +6281,7 @@ static void render_detail(void)
         snprintf(v, sizeof(v), "%d\xC2\xB0 %s", (int)sh.cog_deg,
                  lang_compass((int)sh.cog_deg));
         lv_label_set_text(s_ship_vals[1], v);
-        snprintf(v, sizeof(v), "%.1f km", (double)sh.dist_km);
+        snprintf(v, sizeof(v), "%.1f %s", units_dist(sh.dist_km), units_dist_unit());
         lv_label_set_text(s_ship_vals[2], v);
         lv_label_set_text(s_ship_vals[3], sh.dest[0] ? sh.dest : "-");
         snprintf(v, sizeof(v), "%lu", (unsigned long)sh.mmsi);
@@ -6411,7 +6426,8 @@ static void render_detail(void)
         char eta[40];
         format_eta(eta, sizeof(eta), remaining, ac->gs_kts);
         snprintf(buf, sizeof(buf), L()->km_to_go_fmt,
-                 (int)(prog * 100.0), remaining, eta[0] ? "  -  " : "", eta);
+                 (int)(prog * 100.0), units_dist(remaining), units_dist_unit(),
+                 eta[0] ? "  -  " : "", eta);
         lv_label_set_text(s_progress_label, buf);
     } else {
         lv_label_set_text(s_orig_code, "----");
@@ -6444,7 +6460,8 @@ static void render_detail(void)
     lv_label_set_text(s_stat_vals[1], buf);
     units_vrate(ac->baro_rate_fpm, buf, sizeof(buf));
     lv_label_set_text(s_stat_vals[2], buf);
-    snprintf(buf, sizeof(buf), "%.1f km", ac->dist_nm >= 0 ? ac->dist_nm * 1.852 : 0.0);
+    snprintf(buf, sizeof(buf), "%.1f %s",
+             units_dist(ac->dist_nm >= 0 ? ac->dist_nm * 1.852 : 0.0), units_dist_unit());
     lv_label_set_text(s_stat_vals[3], buf);
     snprintf(buf, sizeof(buf), "%.0f\xC2\xB0", (double)ac->track_deg);
     lv_label_set_text(s_stat_vals[4], buf);
@@ -6529,7 +6546,8 @@ static void render_detail(void)
         if (cpa_ok && n > 0 && (size_t)n < sizeof(look) - 8) {
             snprintf(look + n, sizeof(look) - n, "  \xC2\xB7  ");
             n = strlen(look);
-            snprintf(look + n, sizeof(look) - n, L()->cpa_fmt, (int)(t_s / 60), cpa_km);
+            snprintf(look + n, sizeof(look) - n, L()->cpa_fmt, (int)(t_s / 60),
+                     units_dist(cpa_km), units_dist_unit());
         }
     }
     lv_label_set_text(s_look_label, look);
@@ -6729,9 +6747,10 @@ static void render_list_rows(void)
             text_color_if_changed(typechip, lv_color_hex(0x4fd1c5));
             char info[64];
             char us[20];
-            snprintf(info, sizeof(info), "%s  %s  %.1f km",
+            snprintf(info, sizeof(info), "%s  %s  %.1f %s",
                      ship_type_word(sh->stype),
-                     units_speed(sh->sog_kt, us, sizeof(us)), (double)sh->dist_km);
+                     units_speed(sh->sog_kt, us, sizeof(us)),
+                     units_dist(sh->dist_km), units_dist_unit());
             label_set_if_changed(lv_obj_get_child(row, 2), info);
             lv_obj_add_flag(lv_obj_get_child(row, 3), LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(lv_obj_get_child(row, 4), LV_OBJ_FLAG_HIDDEN);
@@ -6754,7 +6773,8 @@ static void render_list_rows(void)
 
             char info[64];
             if (ac->on_ground) {
-                snprintf(info, sizeof(info), "%s  -  %.1f km", L()->ground, ac->dist_nm * 1.852);
+                snprintf(info, sizeof(info), "%s  -  %.1f %s", L()->ground,
+                         units_dist(ac->dist_nm * 1.852), units_dist_unit());
             } else {
                 const char *trend = "";
                 if (ac->baro_rate_fpm > 300) {
@@ -6763,9 +6783,10 @@ static void render_list_rows(void)
                     trend = LV_SYMBOL_DOWN " ";
                 }
                 char ua[20], us[20];
-                snprintf(info, sizeof(info), "%s%s  %s  %.1f km",
+                snprintf(info, sizeof(info), "%s%s  %s  %.1f %s",
                          trend, units_alt(ac->alt_baro_ft, ua, sizeof(ua)),
-                         units_speed(ac->gs_kts, us, sizeof(us)), ac->dist_nm * 1.852);
+                         units_speed(ac->gs_kts, us, sizeof(us)),
+                         units_dist(ac->dist_nm * 1.852), units_dist_unit());
             }
             label_set_if_changed(lv_obj_get_child(row, 2), info);
 

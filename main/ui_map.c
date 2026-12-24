@@ -501,7 +501,8 @@ static void build_content(void)
         double remaining = geo_haversine_km(ac->lat, ac->lon,
                                             rt->destination.lat, rt->destination.lon);
         char tail[64];
-        snprintf(tail, sizeof(tail), L()->km_to_go_fmt, (int)(prog * 100.0), remaining, "", "");
+        snprintf(tail, sizeof(tail), L()->km_to_go_fmt, (int)(prog * 100.0),
+                 units_dist(remaining), units_dist_unit(), "", "");
         snprintf(foot, sizeof(foot), "%.28s " LV_SYMBOL_RIGHT " %.28s   -   %.60s",
                  rt->origin.city[0] ? rt->origin.city : rt->origin.name,
                  rt->destination.city[0] ? rt->destination.city : rt->destination.name,

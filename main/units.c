@@ -32,3 +32,23 @@ const char *units_vrate(int fpm, char *buf, size_t n)
     }
     return buf;
 }
+
+double units_dist(double km)
+{
+    return settings_get()->metric_units ? km : km / 1.852;
+}
+
+const char *units_dist_unit(void)
+{
+    return settings_get()->metric_units ? "km" : "nm";
+}
+
+double units_wind(double kmh)
+{
+    return settings_get()->metric_units ? kmh : kmh / 1.852;
+}
+
+const char *units_wind_unit(void)
+{
+    return settings_get()->metric_units ? "km/h" : "kt";
+}
