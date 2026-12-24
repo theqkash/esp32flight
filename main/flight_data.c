@@ -24,6 +24,72 @@ static bool is_rega_heli(const char *cs)
     return strncasecmp(cs, "RGA", 3) == 0 && isdigit((unsigned char)cs[3]);
 }
 
+static bool has_ci_substr(const char *hay, const char *needle)
+{
+    size_t nlen = strlen(needle);
+    if (hay == NULL || nlen == 0) {
+        return false;
+    }
+    for (const char *p = hay; *p != '\0'; p++) {
+        if (strncasecmp(p, needle, nlen) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Rotorcraft detection across ADS-B category, Rega callsigns, ICAO DOC 8643
+ * type designator, and type description so military and category-less
+ * helicopters do not fall back to jet or glider sprites. */
+static bool is_helicopter(const aircraft_t *ac)
+{
+    if (strcmp(ac->category, "A7") == 0 || is_rega_heli(ac->callsign)) {
+        return true;
+    }
+    if (ac->type_icao[0] != '\0') {
+        static const char *const heli_types[] = {
+            /* Airbus / Eurocopter / Aerospatiale / MBB */
+            "ALO2", "ALO3", "AS32", "AS3B", "AS50", "AS55", "AS65",
+            "B105", "BK17", "EC20", "EC25", "EC30", "EC35", "EC45",
+            "EC55", "EC75", "FREL", "GAZL", "H140", "H160", "LAMA",
+            "PUMA", "S360", "S65C", "TIGR", "X3",
+            /* AgustaWestland / Leonardo / Westland / NHI */
+            "A109", "A119", "A129", "A139", "A149", "A169", "A189",
+            "A249", "EH10", "LYNX", "NH90", "SCOU", "WASP", "WESX",
+            "WG30",
+            /* Bell / Bell-Boeing / Bell-Agusta */
+            "B06",  "B06T", "B212", "B214", "B222", "B230", "B407",
+            "B412", "B427", "B429", "B430", "B47G", "B47J", "B47T",
+            "B505", "B525", "B609", "BSTP", "HUCO", "SUCO", "UH1",
+            "UH1Y", "V22",  "V280", "XV15",
+            /* Sikorsky */
+            "H53",  "H53S", "H60",  "R4",   "S330", "S434", "S51",
+            "S52",  "S55P", "S55T", "S58P", "S58T", "S61",  "S61R",
+            "S62",  "S64",  "S76",  "S92",  "S97",  "X2",
+            /* Boeing / MD / Hughes / Robinson / Enstrom / Guimbal / Kaman / Hiller */
+            "CH7",  "EN28", "EN48", "EXPL", "G2CA", "H269", "H46",
+            "H47",  "H500", "H64",  "KMAX", "MD52", "MD60", "R22",
+            "R44",  "R66",  "UH12",
+            /* Kamov / Mil / PZL / Kawasaki / HAL */
+            "ALH",  "K126", "K226", "KA25", "KA26", "KA27", "KA50",
+            "KA52", "KA62", "MI2",  "MI4",  "MI6",  "MI8",  "MI10",
+            "MI14", "MI24", "MI26", "MI28", "MI34", "MI38", "OH1",
+            "UHEL", "W3",
+        };
+        for (size_t i = 0; i < sizeof(heli_types) / sizeof(heli_types[0]); i++) {
+            if (strcasecmp(ac->type_icao, heli_types[i]) == 0) {
+                return true;
+            }
+        }
+    }
+    if (ac->type_desc[0] != '\0' &&
+        (has_ci_substr(ac->type_desc, "HELICOPTER") ||
+         has_ci_substr(ac->type_desc, "ROTORCRAFT"))) {
+        return true;
+    }
+    return false;
+}
+
 bool flight_is_airline(const aircraft_t *ac)
 {
     const char *cs = ac->callsign;
@@ -33,15 +99,14 @@ bool flight_is_airline(const aircraft_t *ac)
           isdigit((unsigned char)cs[3]))) {
         return false;
     }
-    /* Swiss Air-Rescue Rega helicopters (RGA01..RGA19) collide with defunct
-     * Royal Ghanaian Airlines (RGA) and do not fly scheduled airline routes. */
-    if (is_rega_heli(cs)) {
+    /* Helicopters (including Rega RGA01..RGA19) do not fly scheduled airline routes. */
+    if (is_helicopter(ac)) {
         return false;
     }
     /* Airline-shaped callsigns are also used by air taxis and club planes;
      * weed those out by ADS-B emitter category: A1 = light (<7 t),
-     * A7 = rotorcraft, B* = glider/balloon/UAV, C* = surface. */
-    if (strcmp(ac->category, "A1") == 0 || strcmp(ac->category, "A7") == 0 ||
+     * B* = glider/balloon/UAV, C* = surface. */
+    if (strcmp(ac->category, "A1") == 0 ||
         ac->category[0] == 'B' || ac->category[0] == 'C') {
         return false;
     }
@@ -52,6 +117,9 @@ flight_class_t flight_class(const aircraft_t *ac)
 {
     if (ac->military) {
         return FCLS_MIL;
+    }
+    if (is_helicopter(ac)) {
+        return FCLS_HELI;
     }
     const char *c = ac->category;
     if (c[0] == 'A') {
@@ -70,9 +138,6 @@ flight_class_t flight_class(const aircraft_t *ac)
     }
     if (c[0] == 'B' || c[0] == 'C') {
         return FCLS_OTHER;
-    }
-    if (is_rega_heli(ac->callsign)) {
-        return FCLS_HELI;
     }
     /* no category broadcast: judge by the callsign shape */
     return flight_is_airline(ac) ? FCLS_LINER : FCLS_OTHER;
@@ -659,6 +724,9 @@ esp_err_t flight_fetch_track(const char *id, double lat, double lon, aircraft_t 
 
 flight_sprite_t flight_sprite(const aircraft_t *ac)
 {
+    if (is_helicopter(ac)) {
+        return ac->military ? FSPR_MIL_HELI : FSPR_HELI;
+    }
     switch (flight_class(ac)) {
     case FCLS_SMALL: return FSPR_SMALL;
     case FCLS_HELI:  return FSPR_HELI;

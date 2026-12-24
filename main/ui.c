@@ -75,6 +75,7 @@ static const char *TAG = "ui";
 
 LV_IMG_DECLARE(img_plane);
 LV_IMG_DECLARE(img_heli);
+LV_IMG_DECLARE(img_mil_heli);
 LV_IMG_DECLARE(img_small);
 LV_IMG_DECLARE(img_mil);
 LV_IMG_DECLARE(img_glider);
@@ -85,13 +86,14 @@ LV_IMG_DECLARE(img_drone);
 static const lv_img_dsc_t *class_sprite(int spr)
 {
     switch (spr) {
-    case FSPR_SMALL:   return &img_small;
-    case FSPR_HELI:    return &img_heli;
-    case FSPR_MIL:     return &img_mil;
-    case FSPR_GLIDER:  return &img_glider;
-    case FSPR_BALLOON: return &img_balloon;
-    case FSPR_DRONE:   return &img_drone;
-    default:           return &img_plane;
+    case FSPR_SMALL:    return &img_small;
+    case FSPR_HELI:     return &img_heli;
+    case FSPR_MIL_HELI: return &img_mil_heli;
+    case FSPR_MIL:      return &img_mil;
+    case FSPR_GLIDER:   return &img_glider;
+    case FSPR_BALLOON:  return &img_balloon;
+    case FSPR_DRONE:    return &img_drone;
+    default:            return &img_plane;
     }
 }
 

@@ -43,6 +43,7 @@ idf_component_register(
         "rainviewer.c"
         "img_plane.c"
         "img_heli.c"
+        "img_mil_heli.c"
         "img_small.c"
         "img_mil.c"
         "img_glider.c"
