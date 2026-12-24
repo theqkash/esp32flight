@@ -94,6 +94,8 @@ typedef struct {
     char    apl_key[64];      /* airplanes.live API key (feeders), empty = source skipped */
     bool    airspace_web;     /* airspace outlines also on the web panel map */
     bool    airspace_amb;     /* airspace outlines also on the sky screensaver */
+    /* 0.4.10 (app blob v9 reads a v8 file as the prefix up to dist_nm) */
+    bool    dist_nm;          /* aviation units: distances in nm, wind in kt (#82) */
 } settings_t;
 
 /* Load from NVS (menuconfig values as first-boot defaults). Call once at

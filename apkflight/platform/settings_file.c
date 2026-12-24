@@ -13,7 +13,7 @@
 
 #define SETTINGS_PATH "/assets/settings.bin"
 #define SETTINGS_MAGIC 0x414B4631u   /* "AKF1" */
-#define SETTINGS_VER   8
+#define SETTINGS_VER   9
 
 static settings_t s_settings;
 
@@ -67,6 +67,12 @@ void settings_load(void)
         settings_t tmp;
         if (ver == SETTINGS_VER && fread(&tmp, sizeof(tmp), 1, f) == 1) {
             s_settings = tmp;
+        } else if (ver == 8) {
+            /* v8 = 0.4.9 layout, a prefix up to the 0.4.10 fields */
+            size_t v8 = offsetof(settings_t, dist_nm);
+            if (fread(&tmp, 1, sizeof(tmp), f) == v8) {
+                memcpy(&s_settings, &tmp, v8);
+            }
         } else if (ver == 7) {
             /* v7 = 0.4.8 layout, a prefix up to the 0.4.9 fields */
             size_t v7 = offsetof(settings_t, smooth_motion);

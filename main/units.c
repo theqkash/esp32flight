@@ -33,22 +33,30 @@ const char *units_vrate(int fpm, char *buf, size_t n)
     return buf;
 }
 
+/* nautical: aviation units with the nm option (#82); otherwise km and
+ * km/h as before, also in aviation mode */
+static bool nautical(void)
+{
+    const settings_t *c = settings_get();
+    return !c->metric_units && c->dist_nm;
+}
+
 double units_dist(double km)
 {
-    return settings_get()->metric_units ? km : km / 1.852;
+    return nautical() ? km / 1.852 : km;
 }
 
 const char *units_dist_unit(void)
 {
-    return settings_get()->metric_units ? "km" : "nm";
+    return nautical() ? "nm" : "km";
 }
 
 double units_wind(double kmh)
 {
-    return settings_get()->metric_units ? kmh : kmh / 1.852;
+    return nautical() ? kmh / 1.852 : kmh;
 }
 
 const char *units_wind_unit(void)
 {
-    return settings_get()->metric_units ? "km/h" : "kt";
+    return nautical() ? "kt" : "km/h";
 }

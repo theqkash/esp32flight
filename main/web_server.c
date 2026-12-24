@@ -309,6 +309,7 @@ static const char INDEX_HTML[] =
 "<div><label>Theme</label><select id='c_theme'><option value='0'>Dark</option><option value='1'>Light</option><option value='2'>Black</option><option value='3'>Nord</option><option value='4'>Solarized</option><option value='5'>Purple</option><option value='6'>Forest</option></select></div>"
 "<div><label>Language</label><select id='c_lang'><option value='0'>English</option><option value='1'>Polski</option><option value='2'>Magyar</option></select></div>"
 "<div><label>Units</label><select id='c_metric_units'><option value='0'>aviation (ft, kt)</option><option value='1'>metric (m, km/h)</option></select></div>"
+"<div><label>Distance</label><select id='c_dist_nm'><option value='0'>km (wind km/h)</option><option value='1'>nm (wind kt, aviation units only)</option></select></div>"
 "<div><label>Temperature</label><select id='c_temp_f'><option value='0'>\u00b0C</option><option value='1'>\u00b0F</option></select></div>"
 "<div><label>METAR style</label><select id='c_metar_decoded'><option value='0'>raw</option><option value='1'>decoded</option></select></div>"
 "<div><label>Auto-cycle flights</label><select id='c_follow_mode'><option value='0'>on (default)</option><option value='1'>off, follow selection</option></select>"
@@ -660,7 +661,7 @@ static const char INDEX_HTML[] =
 "c.input_map=inSerialize();"
 "{const lv=document.getElementById('c_local_adsb_use').value;c.local_adsb_use=lv!=='0';c.local_merge=lv==='2';}"
 "['taf','iss','sonde','ships','airspace'].forEach(k=>c[k+'_enabled']=document.getElementById('c_'+k+'_enabled').value==='1');"
-"['metric_units','metar_decoded','follow_mode','temp_f'].forEach(k=>c[k]=document.getElementById('c_'+k).value==='1');"
+"['metric_units','metar_decoded','follow_mode','temp_f','dist_nm'].forEach(k=>c[k]=document.getElementById('c_'+k).value==='1');"
 "c.favs=favs.map(f=>f&&f.name?f:{name:'',lat:0,lon:0});"
 "c.amb_style=+document.getElementById('c_amb_style').value;"
 "const num=v=>parseFloat(String(v).replace(',','.'));"
@@ -874,6 +875,7 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddStringToObject(root, "input_map", c->input_map);
     cJSON_AddBoolToObject(root, "metric_units", c->metric_units);
     cJSON_AddBoolToObject(root, "temp_f", c->temp_f);
+    cJSON_AddBoolToObject(root, "dist_nm", c->dist_nm);
     cJSON_AddBoolToObject(root, "metar_decoded", c->metar_decoded);
     cJSON_AddBoolToObject(root, "follow_mode", c->follow_mode);
     cJSON *jf = cJSON_AddArrayToObject(root, "favs");
@@ -981,6 +983,7 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "airspace_enabled", c->airspace_enabled);
     cJSON_AddBoolToObject(root, "metric_units", c->metric_units);
     cJSON_AddBoolToObject(root, "temp_f", c->temp_f);
+    cJSON_AddBoolToObject(root, "dist_nm", c->dist_nm);
     cJSON_AddBoolToObject(root, "metar_decoded", c->metar_decoded);
     cJSON_AddBoolToObject(root, "follow_mode", c->follow_mode);
     cJSON *favs = cJSON_AddArrayToObject(root, "favs");
@@ -1171,6 +1174,9 @@ static esp_err_t config_post(httpd_req_t *req)
     set_str_field(root, "input_map", c->input_map, sizeof(c->input_map));
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "metric_units")))) {
         c->metric_units = cJSON_IsTrue(j);
+    }
+    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "dist_nm")))) {
+        c->dist_nm = cJSON_IsTrue(j);
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "temp_f")))) {
         c->temp_f = cJSON_IsTrue(j);

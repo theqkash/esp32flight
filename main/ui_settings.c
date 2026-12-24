@@ -422,9 +422,11 @@ static void save_cb(lv_event_t *e)
     cfg->wake_display = lv_obj_has_state(s_sw_wake, LV_STATE_CHECKED);
     cfg->wake_radius_nm = lv_slider_get_value(s_slider_wake);
     {
+        /* 0/1 aviation km C/F (as before 0.4.10), 2/3 aviation nm C/F, 4 metric */
         int u = lv_dropdown_get_selected(s_dd_units);
-        cfg->metric_units = u == 2;
-        cfg->temp_f = u == 1;
+        cfg->metric_units = u == 4;
+        cfg->temp_f = u == 1 || u == 3;
+        cfg->dist_nm = u == 2 || u == 3;
     }
     cfg->metar_decoded = lv_dropdown_get_selected(s_dd_metar) == 1;
     cfg->follow_mode = !lv_obj_has_state(s_sw_cycle, LV_STATE_CHECKED);
@@ -891,7 +893,8 @@ void ui_settings_open(void)
     s_dd_units = add_dropdown(p, 0, 136, 300, NULL);
     lv_dropdown_set_options(s_dd_units, L()->units_opts);
     lv_dropdown_set_selected(s_dd_units,
-                             cfg->metric_units ? 2 : (cfg->temp_f ? 1 : 0));
+                             cfg->metric_units ? 4
+                                               : (cfg->dist_nm ? 2 : 0) + (cfg->temp_f ? 1 : 0));
     add_label(p, L()->metar_lbl, 380, 112);
     s_dd_metar = add_dropdown(p, 380, 136, 300, NULL);
     lv_dropdown_set_options(s_dd_metar, L()->metar_opts);
