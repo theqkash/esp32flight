@@ -10,16 +10,26 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "geo_math.h"
+#include "esp_http_client.h"
 #include "http_util.h"
 #include "settings.h"
 #include "sgp4.h"
 #include "sky.h"
 #include <time.h>
+#ifndef APKFLIGHT
+#include "esp_attr.h"
+#endif
+#ifndef EXT_RAM_NOINIT_ATTR
+#define EXT_RAM_NOINIT_ATTR
+#endif
 
 static const char *TAG = "extras";
 
 #define ISS_PERIOD_US   (30LL * 1000 * 1000)
-#define SONDE_PERIOD_US (240LL * 1000 * 1000)
+/* SondeHub asks clients not to poll /sondes (live data belongs on its
+ * MQTT feed) and blocks addresses that do it often: every 20 min here,
+ * a radiosonde climbs for about two hours */
+#define SONDE_PERIOD_US (20LL * 60 * 1000 * 1000)
 #define SONDE_RANGE_M   250000
 #define EARTH_R_KM      6371.0
 
@@ -29,6 +39,7 @@ static sonde_t s_sondes[MAX_SONDES];
 static int s_sonde_count;
 static int64_t s_iss_last = -ISS_PERIOD_US;
 static int64_t s_sonde_last = -SONDE_PERIOD_US;
+static int64_t s_sonde_hold_until;   /* after a 403/429 */
 
 static void lock(void)
 {
@@ -57,6 +68,29 @@ static float sat_elevation_deg(float dist_km, float alt_km)
  * is only the fallback while no elements are loaded. */
 static sgp4_sat_t s_iss_el;
 static bool s_iss_el_ok;
+
+/* The ISS elements survive a soft restart (as the satellite set does):
+ * every reboot used to ask CelesTrak again, and CelesTrak blocks an
+ * address that asks for the same data more often than every two hours. */
+#define ISS_KEEP_MAGIC 0x49535331u   /* "ISS1" */
+typedef struct {
+    uint32_t   magic;
+    uint32_t   size;
+    int64_t    loaded_at;
+    sgp4_sat_t el;
+    uint32_t   sum;
+} iss_keep_t;
+EXT_RAM_NOINIT_ATTR static iss_keep_t s_iss_keep;
+
+static uint32_t iss_keep_sum(const iss_keep_t *k)
+{
+    const uint8_t *p = (const uint8_t *)&k->el;
+    uint32_t h = 2166136261u ^ (uint32_t)k->loaded_at;
+    for (size_t i = 0; i < sizeof(k->el); i++) {
+        h = (h ^ p[i]) * 16777619u;
+    }
+    return h;
+}
 static int64_t s_iss_el_next;   /* unix */
 
 static void iss_elements_refresh(int64_t now)
@@ -75,12 +109,17 @@ static void iss_elements_refresh(int64_t now)
             s_iss_el = el;
             s_iss_el_ok = true;
             ok = true;
+            s_iss_keep.el = el;
+            s_iss_keep.loaded_at = now;
+            s_iss_keep.size = sizeof(s_iss_keep);
+            s_iss_keep.sum = iss_keep_sum(&s_iss_keep);
+            s_iss_keep.magic = ISS_KEEP_MAGIC;
         }
         cJSON_Delete(root);
     }
     free(buf);
-    s_iss_el_next = now + (ok ? 12 * 3600 : 5 * 60);
-    ESP_LOGI(TAG, "ISS elements %s", ok ? "loaded" : "unavailable, retry in 5 min");
+    s_iss_el_next = now + (ok ? 12 * 3600 : 2 * 3600);
+    ESP_LOGI(TAG, "ISS elements %s", ok ? "loaded" : "unavailable, retry in 2 h");
 }
 
 static bool iss_from_elements(double home_lat, double home_lon, iss_state_t *st)
@@ -95,8 +134,19 @@ static bool iss_from_elements(double home_lat, double home_lon, iss_state_t *st)
         if (sky_iss_elements(&s_iss_el)) {
             s_iss_el_ok = true;
         }
-    } else if (now >= s_iss_el_next) {
-        iss_elements_refresh((int64_t)now);
+    } else {
+        if (!s_iss_el_ok && s_iss_keep.magic == ISS_KEEP_MAGIC &&
+            s_iss_keep.size == sizeof(s_iss_keep) &&
+            s_iss_keep.sum == iss_keep_sum(&s_iss_keep) &&
+            now - s_iss_keep.loaded_at >= 0 && now - s_iss_keep.loaded_at < 12 * 3600) {
+            s_iss_el = s_iss_keep.el;
+            s_iss_el_ok = true;
+            s_iss_el_next = s_iss_keep.loaded_at + 12 * 3600;
+            ESP_LOGI(TAG, "ISS elements kept from before the restart");
+        }
+        if (now >= s_iss_el_next) {
+            iss_elements_refresh((int64_t)now);
+        }
     }
     double r[3], el, az, lat, lon, alt;
     if (!s_iss_el_ok || !sgp4_propagate(&s_iss_el, (double)now, r)) {
@@ -180,7 +230,16 @@ static void fetch_sondes(double home_lat, double home_lon)
     }
     sonde_t found[MAX_SONDES];
     int n = 0;
-    if (http_get_to_buffer_t(url, buf, 24 * 1024, NULL, 5000) == ESP_OK) {
+    esp_err_t err = http_get_to_buffer_t(url, buf, 24 * 1024, NULL, 5000);
+    if (err == ESP_ERR_HTTP_BASE + 403 || err == ESP_ERR_HTTP_BASE + 429) {
+        /* SondeHub rate-limits (429) and blocks abusive addresses (403):
+         * asking on regardless only keeps the block going */
+        int64_t hold = err == ESP_ERR_HTTP_BASE + 403 ? 6LL * 3600 : 30LL * 60;
+        s_sonde_hold_until = esp_timer_get_time() + hold * 1000 * 1000;
+        ESP_LOGW(TAG, "SondeHub refused (HTTP %d): next try in %d min",
+                 (int)(err - ESP_ERR_HTTP_BASE), (int)(hold / 60));
+    }
+    if (err == ESP_OK) {
         cJSON *root = cJSON_Parse(buf);
         for (cJSON *e = root != NULL ? root->child : NULL;
              e != NULL && n < MAX_SONDES; e = e->next) {
@@ -243,7 +302,7 @@ void extras_poll(double home_lat, double home_lon)
     }
 
     if (cfg->sonde_enabled) {
-        if (now - s_sonde_last >= SONDE_PERIOD_US) {
+        if (now - s_sonde_last >= SONDE_PERIOD_US && now >= s_sonde_hold_until) {
             s_sonde_last = now;
             fetch_sondes(home_lat, home_lon);
         }

@@ -26,7 +26,9 @@ static const char *TAG = "sky";
 #define SAT_MAX          200
 #define SAT_BUF          (160 * 1024)
 #define SAT_REFRESH_S    (12 * 3600)       /* elements are fitted ~daily */
-#define SAT_RETRY_S      (30 * 60)
+/* CelesTrak blocks an address that asks for the same data more often
+ * than every two hours, and keeps blocking while the asking goes on */
+#define SAT_RETRY_S      (2 * 3600)
 #define SAT_SNAPSHOT_S   60
 #define PASS_SCAN_S      (5 * 60)
 #define PASS_WINDOW_S    (20 * 60)
