@@ -113,7 +113,6 @@ int main(int argc, char **argv)
     airports_init();
     types_init();
     tilemap_init();
-    ui_map_get_image();
     ui_map_get_image_small();
 
     aircraft_list_t list;

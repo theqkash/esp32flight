@@ -9,6 +9,16 @@
  * route too (position only). Call from LVGL context. */
 void ui_map_open(const aircraft_t *ac, const route_info_t *rt);
 
-/* Lazily-loaded world map images (equirectangular), NULL if missing. */
-const lv_img_dsc_t *ui_map_get_image(void);        /* 800x400 */
-const lv_img_dsc_t *ui_map_get_image_small(void);  /* 490x245, for the embedded panel */
+/* Close the overlay if open (the screensaver does when it starts). LVGL
+ * context. */
+void ui_map_close(void);
+
+/* Lazily-loaded world map image (equirectangular, 490x245), NULL if
+ * missing. Placeholder for the embedded panel and the route map. */
+const lv_img_dsc_t *ui_map_get_image_small(void);
+
+/* Provided by ui.c: the screensaver lends its idle canvas to the route
+ * map (NULL when it cannot: too small, in use, or a P4 board). LVGL lock
+ * held. */
+uint16_t *ui_amb_canvas_lend(size_t bytes);
+void ui_amb_canvas_return(void);

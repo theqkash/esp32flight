@@ -5,6 +5,7 @@
 #include <string.h>
 #include "lvgl.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -46,9 +47,23 @@ LV_IMG_DECLARE(img_drone);
 #define MAP_W      LV_HOR_RES
 #define MAP_H      (LV_VER_RES - UISY(80))
 #define MAP_Y      UISY(56)
-/* Bundled world.png fallback keeps its native size, centered */
-#define WORLD_W    800
-#define WORLD_H    400
+/* Tiles compose in the 800-wide design space on bigger S3 panels and LVGL
+ * zooms the bitmap (as the radar and the screensaver do): the canvas is
+ * borrowed from the screensaver, which renders at that size too. */
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+#define MAP_RW     MAP_W
+#define MAP_RH     MAP_H
+#else
+#define MAP_RW     (MAP_W > 800 ? 800 : MAP_W)
+#define MAP_RH     (MAP_W > 800 ? (MAP_H * 800 + MAP_W - 1) / MAP_W : MAP_H)
+#endif
+#define MAP_K      ((float)MAP_W / (float)MAP_RW)
+/* Bundled world_small.png (490x245) zoomed to fit while tiles load or when
+ * offline. The 800x400 world.png it replaces took 640 KB decoded plus a
+ * 1.3 MB decode buffer on every open: on 0.4.9 S3 boards that left no
+ * room for the tile canvas, and the route map never got past it. */
+#define WORLD_W    490
+#define WORLD_H    245
 #define PATH_PTS   33
 
 static lv_obj_t *s_overlay;
@@ -56,8 +71,8 @@ static lv_point_t s_path[PATH_PTS];
 static lv_point_t s_trail_pts[TRAIL_LEN];
 static int16_t    s_trail_alt[TRAIL_LEN];
 static trail_gfx_t s_trail_gfx;
-static lv_img_dsc_t s_map_dsc, s_map_small_dsc;
-static uint8_t *s_map_data, *s_map_small_data;
+static lv_img_dsc_t s_map_small_dsc;
+static uint8_t *s_map_small_data;
 
 /* Snapshot of what the overlay shows (worker task rebuilds from these) */
 static aircraft_t   s_ac;
@@ -70,6 +85,7 @@ static lv_img_dsc_t  s_tiles_dsc;
 static tile_view_t   s_view;
 static bool          s_view_ok;
 static volatile bool s_tiles_busy;
+static bool          s_tiles_lent;   /* s_tiles is the screensaver's canvas */
 static int           s_generation;   /* bumped each open/close */
 
 /* manual pan/zoom state (reset on each open) */
@@ -78,22 +94,85 @@ static double s_pan_dlat, s_pan_dlon;
 static double s_base_clat, s_base_clon;   /* route-box center before pan */
 static double s_half_lat, s_half_lon;   /* current view half-spans */
 
-static void close_cb(lv_event_t *e)
+/* Re-rendering (zoom, pan) rewrites the canvas on screen: any redraw of
+ * the overlay meanwhile, and the planes moving under it cause plenty,
+ * showed the half-built frame (dark bands, patches of map). The display
+ * refresh is paused instead, so the old view stays until the new one is
+ * ready; a timer resumes it should a render ever hang. Touch still works.
+ * LVGL lock held for all three. */
+static bool        s_held;
+static lv_timer_t *s_hold_timer;
+
+static void hold_release(void)
+{
+    if (!s_held) {
+        return;
+    }
+    s_held = false;
+    if (s_hold_timer != NULL) {
+        lv_timer_del(s_hold_timer);
+        s_hold_timer = NULL;
+    }
+    lv_disp_t *d = lv_disp_get_default();
+    if (d != NULL && d->refr_timer != NULL) {
+        lv_timer_resume(d->refr_timer);
+    }
+    lv_obj_invalidate(lv_scr_act());
+}
+
+static void hold_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    s_hold_timer = NULL;   /* one-shot: LVGL frees it after this call */
+    hold_release();
+}
+
+static void hold_screen(void)
+{
+    lv_disp_t *d = lv_disp_get_default();
+    if (s_held || d == NULL || d->refr_timer == NULL) {
+        return;
+    }
+    lv_timer_pause(d->refr_timer);
+    s_held = true;
+    s_hold_timer = lv_timer_create(hold_timer_cb, 20000, NULL);
+    lv_timer_set_repeat_count(s_hold_timer, 1);
+}
+
+/* Give the tile canvas back: to the screensaver when borrowed. Only while
+ * no render is in flight. LVGL lock held. */
+static void tiles_release(void)
+{
+    if (s_tiles != NULL) {
+        if (s_tiles_lent) {
+            ui_amb_canvas_return();
+        } else {
+            free(s_tiles);
+        }
+        s_tiles = NULL;
+        s_tiles_lent = false;
+    }
+    s_view_ok = false;
+}
+
+void ui_map_close(void)
 {
     if (s_overlay != NULL) {
         lv_obj_del(s_overlay);
         s_overlay = NULL;
         s_generation++;
-        /* give the 768 KB tile canvas back unless a worker still paints */
-        if (!s_tiles_busy && s_tiles != NULL) {
-            free(s_tiles);
-            s_tiles = NULL;
-            s_view_ok = false;
+        hold_release();
+        /* a render in flight returns the canvas when it finishes */
+        if (!s_tiles_busy) {
+            tiles_release();
         }
-        /* and the ~1 MB decoded world fallback; the small one stays */
-        free(s_map_data);
-        s_map_data = NULL;
     }
+}
+
+static void close_cb(lv_event_t *e)
+{
+    (void)e;
+    ui_map_close();
 }
 
 /* Decode a bundled PNG once into a persistent RGB565 buffer. Draw-time PNG
@@ -157,18 +236,12 @@ static const lv_img_dsc_t *load_png(const char *path, uint8_t **data, lv_img_dsc
     return dsc;
 }
 
-const lv_img_dsc_t *ui_map_get_image(void)
-{
-    return load_png("/assets/map/world.png", &s_map_data, &s_map_dsc);
-}
-
 const lv_img_dsc_t *ui_map_get_image_small(void)
 {
     return load_png("/assets/map/world_small.png", &s_map_small_data, &s_map_small_dsc);
 }
 
-/* Bundled world.png is authored for 800x400; zoomed up to fill larger panels
-   (exactly 1.0 on the 800x480 boards). */
+/* Bundled world_small.png zoomed to fill the map area */
 static float world_scale(void)
 {
     float kx = (float)MAP_W / WORLD_W;
@@ -181,8 +254,9 @@ static void project(double lat, double lon, lv_coord_t *x, lv_coord_t *y)
     if (s_view_ok) {
         int xx, yy;
         tilemap_project(&s_view, lat, lon, &xx, &yy);
-        *x = (lv_coord_t)xx;
-        *y = (lv_coord_t)(yy + MAP_Y);
+        /* render space -> screen (identity unless the bitmap is zoomed) */
+        *x = (lv_coord_t)(MAP_W / 2 + (xx - MAP_RW / 2) * MAP_K);
+        *y = (lv_coord_t)(MAP_Y + MAP_H / 2 + (yy - MAP_RH / 2) * MAP_K);
         return;
     }
     float k = world_scale();
@@ -311,12 +385,16 @@ static void build_content(void)
     lv_obj_center(xl);
 
     /* Map: tile view when rendered, bundled world map otherwise */
-    const lv_img_dsc_t *map = s_view_ok ? &s_tiles_dsc : ui_map_get_image();
+    const lv_img_dsc_t *map = s_view_ok ? &s_tiles_dsc : ui_map_get_image_small();
     if (map != NULL) {
         lv_obj_t *img = lv_img_create(s_overlay);
         lv_img_set_src(img, map);
         if (s_view_ok) {
-            lv_obj_set_pos(img, 0, MAP_Y);
+            /* zoom pivots on the center: place the unzoomed box centered */
+            if (MAP_RW != MAP_W) {
+                lv_img_set_zoom(img, (uint16_t)(MAP_K * 256.0f + 0.5f));
+            }
+            lv_obj_set_pos(img, (MAP_W - MAP_RW) / 2, MAP_Y + (MAP_H - MAP_RH) / 2);
         } else {
             lv_img_set_zoom(img, (uint16_t)(world_scale() * 256.0f + 0.5f));
             lv_obj_set_pos(img, (MAP_W - WORLD_W) / 2,
@@ -490,7 +568,12 @@ static void map_tiles_job(void)
         lonmin = s_ac.lon - 2.0;
         lonmax = s_ac.lon + 2.0;
     } else {
+        lvgl_port_lock(-1);
+        if (s_overlay == NULL) {
+            tiles_release();
+        }
         s_tiles_busy = false;
+        lvgl_port_unlock();
         return;
     }
     double mlat = (latmax - latmin) * 0.15 + 0.4;
@@ -516,39 +599,63 @@ static void map_tiles_job(void)
         s_half_lon = hlon;
     }
 
-    if (s_tiles == NULL) {
-        s_tiles = heap_caps_malloc(MAP_W * MAP_H * 2, MALLOC_CAP_SPIRAM);
+    const size_t bytes = (size_t)MAP_RW * MAP_RH * 2;
+    lvgl_port_lock(-1);
+    if (s_tiles == NULL && s_overlay != NULL) {
+        /* the screensaver's canvas first: nothing else is drawn from it
+         * while this overlay covers the screen */
+        s_tiles = ui_amb_canvas_lend(bytes);
+        s_tiles_lent = s_tiles != NULL;
+        if (s_tiles == NULL) {
+            s_tiles = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+        }
+        if (s_tiles == NULL) {
+            ESP_LOGW("ui_map", "no %u B for the route map tiles (PSRAM free %u, largest %u)",
+                     (unsigned)bytes,
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+        }
     }
+    uint16_t *dst = s_overlay != NULL ? s_tiles : NULL;
+    if (dst != NULL && s_view_ok) {
+        hold_screen();   /* the canvas on screen is about to be rewritten */
+    }
+    lvgl_port_unlock();
+
     tile_view_t view;
-    bool ok = s_tiles != NULL &&
-              tilemap_render(s_tiles, MAP_W, MAP_H,
+    bool ok = dst != NULL &&
+              tilemap_render(dst, MAP_RW, MAP_RH,
                              latmin - mlat, latmax + mlat,
                              lonmin - mlon, lonmax + mlon, &view);
 
-    if (lvgl_port_lock(-1)) {
-        if (ok && s_overlay != NULL && gen == s_generation) {
-            s_view = view;
-            s_view_ok = true;
-            s_tiles_dsc.header.always_zero = 0;
-            s_tiles_dsc.header.cf = LV_IMG_CF_TRUE_COLOR;
-            s_tiles_dsc.header.w = MAP_W;
-            s_tiles_dsc.header.h = MAP_H;
-            s_tiles_dsc.data = (const uint8_t *)s_tiles;
-            s_tiles_dsc.data_size = MAP_W * MAP_H * 2;
-            lv_obj_clean(s_overlay);
-            build_content();
-        }
-        lvgl_port_unlock();
+    lvgl_port_lock(-1);
+    if (ok && s_overlay != NULL && gen == s_generation) {
+        s_view = view;
+        s_view_ok = true;
+        s_tiles_dsc.header.always_zero = 0;
+        s_tiles_dsc.header.cf = LV_IMG_CF_TRUE_COLOR;
+        s_tiles_dsc.header.w = MAP_RW;
+        s_tiles_dsc.header.h = MAP_RH;
+        s_tiles_dsc.data = (const uint8_t *)s_tiles;
+        s_tiles_dsc.data_size = bytes;
+        lv_obj_clean(s_overlay);
+        build_content();
     }
-    /* if the overlay was reopened for another flight while we rendered,
-     * render again for the current one */
-    if (s_overlay != NULL && gen != s_generation) {
+    hold_release();
+    /* decided under the lock, so a close cannot slip in between and
+     * leave the screensaver's canvas on loan */
+    if (s_overlay == NULL) {
+        tiles_release();
+        s_tiles_busy = false;
+    } else if (gen != s_generation) {
+        /* reopened for another flight while we rendered: once more */
         if (!tilemap_worker_submit(map_tiles_job)) {
             s_tiles_busy = false;
         }
     } else {
         s_tiles_busy = false;
     }
+    lvgl_port_unlock();
 }
 
 void ui_map_open(const aircraft_t *ac, const route_info_t *rt)
@@ -589,4 +696,3 @@ void ui_map_open(const aircraft_t *ac, const route_info_t *rt)
     /* a still-running worker will respawn itself for this generation */
     spawn_tiles();
 }
-

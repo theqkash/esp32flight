@@ -67,8 +67,7 @@ void app_main(void)
     airports_init();
     types_init();
     tilemap_init();
-    /* pre-decode both world maps so map opens never decode PNGs at draw time */
-    ui_map_get_image();
+    /* pre-decode the world map so map opens never decode PNGs at draw time */
     ui_map_get_image_small();
 
     if (lvgl_port_lock(-1)) {

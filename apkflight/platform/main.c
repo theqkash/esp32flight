@@ -88,7 +88,6 @@ int main(int argc, char **argv)
     STEP("tilemap_init");
     tilemap_init();
     STEP("ui_map decode");
-    ui_map_get_image();
     ui_map_get_image_small();
 
     STEP("ui_init");

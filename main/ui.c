@@ -1433,14 +1433,44 @@ static void project_emb(double lat, double lon, lv_coord_t *x, lv_coord_t *y)
  * This freed a full-screen buffer - the difference between the 7B
  * fitting its memory budget and not. Renders already serialize on the
  * tilemap mutex, so one borrow at a time is guaranteed. */
+static bool s_amb_lent;   /* the full-screen route map shows from it */
+
 static uint16_t *amb_canvas_borrow(void)
 {
-    if (s_amb != NULL || s_amb_tiles == NULL) {
-        return NULL;   /* screensaver on screen (or no canvas): not lendable */
+    if (s_amb != NULL || s_amb_tiles == NULL || s_amb_lent) {
+        return NULL;   /* screensaver on screen, no canvas, or lent out */
     }
     s_amb_view_ok = false;   /* kept frame is about to be scribbled over */
     s_amb_key[0] = '\0';
     return s_amb_tiles;
+}
+
+/* Longer loan for the full-screen route map, which displays straight
+ * from the canvas while it is open. It used to malloc its own 640 KB
+ * (1 MB on the 7B) next to a decoded 640 KB world map: on 0.4.9 S3
+ * boards neither fit any more and the route map stayed blank. Called
+ * from the tile worker (no other render can hold a borrow then) with
+ * the LVGL lock held. ESP32-P4 boards have the room for their own. */
+uint16_t *ui_amb_canvas_lend(size_t bytes)
+{
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+    (void)bytes;
+    return NULL;
+#else
+    if (bytes > (size_t)AMB_RENDER_W * AMB_RENDER_H * 2 || s_amb_busy) {
+        return NULL;
+    }
+    uint16_t *buf = amb_canvas_borrow();
+    if (buf != NULL) {
+        s_amb_lent = true;
+    }
+    return buf;
+#endif
+}
+
+void ui_amb_canvas_return(void)
+{
+    s_amb_lent = false;
 }
 
 static void emb_reveal_apply(void)
@@ -4151,7 +4181,7 @@ static void amb_proj_i(double lat, double lon, int *x, int *y)
 
 static void amb_spawn_tiles(void)
 {
-    if (!s_home_ok || s_amb_busy) {
+    if (!s_home_ok || s_amb_busy || s_amb_lent) {
         return;
     }
     int radius_nm = settings_get()->radius_nm;
@@ -4652,6 +4682,12 @@ static void amb_show(void)
 {
     if (s_amb != NULL) {
         return;
+    }
+    if (s_amb_lent) {
+        /* the route map shows from the screensaver's canvas: close it,
+         * the canvas comes back for the map render (now or once the
+         * route map's render in flight has finished) */
+        ui_map_close();
     }
     s_amb_retro = settings_get()->amb_style == 1 && s_retro_panel != NULL;
     if (s_amb_retro) {
