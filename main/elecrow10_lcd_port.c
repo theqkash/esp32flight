@@ -125,7 +125,11 @@ static esp_err_t panel_init(void)
     esp_lcd_dsi_bus_config_t bus_cfg = {
         .bus_id = 0,
         .num_data_lanes = 2,
-        .phy_clk_src = MIPI_DSI_PHY_CLK_SRC_DEFAULT,
+        /* 0: esp_lcd picks the PHY PLL reference for the chip revision
+         * the image targets (PLL_F20M before v3, as before). The DEFAULT
+         * constant is the pre-v3 source and abort()s on rev >= 3 builds
+         * (#83, found by whiteshavedchocolate on a JC8012P4A1 V3). */
+        .phy_clk_src = 0,
         .lane_bit_rate_mbps = 900,
     };
     esp_lcd_dsi_bus_handle_t bus = NULL;

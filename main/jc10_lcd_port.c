@@ -50,7 +50,12 @@ static const char *TAG = "jc10";
 #define JC10_LANE_MBPS      1500
 #define JC10_DPI_MHZ        70
 #define JC10_VS_BP          10
+#if CONFIG_ESP32P4_REV_MIN_FULL >= 300
+/* V3 = the V2 glass on ESP32-P4 v3.x production silicon (sdkconfig.jc10v3) */
+#define JC10_BOARD_NAME     "Guition JC8012P4A1 (10.1in, V3)"
+#else
 #define JC10_BOARD_NAME     "Guition JC8012P4A1 (10.1in, panel V2)"
+#endif
 #else
 #define JC10_LANE_MBPS      1000
 #define JC10_DPI_MHZ        60
@@ -139,7 +144,11 @@ static esp_err_t panel_init(void)
     esp_lcd_dsi_bus_config_t bus_cfg = {
         .bus_id = 0,
         .num_data_lanes = 2,
-        .phy_clk_src = MIPI_DSI_PHY_CLK_SRC_DEFAULT,
+        /* 0: esp_lcd picks the PHY PLL reference for the chip revision
+         * the image targets (PLL_F20M before v3, as before). The DEFAULT
+         * constant is the pre-v3 source and abort()s on rev >= 3 builds
+         * (#83, found by whiteshavedchocolate on a JC8012P4A1 V3). */
+        .phy_clk_src = 0,
         .lane_bit_rate_mbps = JC10_LANE_MBPS,
     };
     esp_lcd_dsi_bus_handle_t bus = NULL;
