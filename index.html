@@ -8,153 +8,282 @@
 <meta property="og:title" content="esp32flight - your sky, on your desk">
 <meta property="og:description" content="A standalone desk flight radar on a $15-35 ESP32 board. Flash it from your browser.">
 <meta property="og:image" content="https://theqkash.github.io/esp32flight/img/route-map.png">
+<meta name="theme-color" content="#05080d">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Montserrat:wght@400;500&display=swap" rel="stylesheet">
 <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
 <style>
-:root{--bg:#0a120d;--bg2:#0c1510;--panel:#101d16;--card:#13221a;--border:#23402f;--accent:#5dd39e;--accent2:#9be8ff;--text:#eef7f1;--dim:#8fae9d;--help:#6d8a7a}
-*{box-sizing:border-box;margin:0}
+:root{
+  --bg:#05080d;--bg2:#080d14;--glass:rgba(17,26,38,.55);--glass2:rgba(22,34,50,.7);
+  --line:rgba(120,190,255,.12);--line2:rgba(120,190,255,.22);
+  --g:#4ef2a6;--c:#5cd6ff;--v:#a58bff;--amber:#ffc35c;--red:#ff6b6b;
+  --text:#eef4fb;--dim:#9aabbf;--help:#6f8299;
+  --r:20px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
 html{scroll-behavior:smooth}
-body{background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;line-height:1.6;overflow-x:hidden}
-h1,h2,h3,.wordmark{font-family:"Space Grotesk",Inter,sans-serif}
-.wrap{max-width:1140px;margin:0 auto;padding:0 22px}
-a{color:var(--accent)}
+body{background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;line-height:1.6;overflow-x:hidden;-webkit-font-smoothing:antialiased}
+h1,h2,h3,.wordmark,.num{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+a{color:var(--c);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:1200px;margin:0 auto;padding:0 24px}
+::selection{background:rgba(78,242,166,.3)}
 
-nav{position:sticky;top:0;z-index:50;background:rgba(10,18,13,.82);backdrop-filter:blur(12px);border-bottom:1px solid rgba(35,64,47,.6)}
-nav .wrap{display:flex;align-items:center;gap:26px;height:60px}
-.wordmark{font-weight:700;font-size:19px;color:var(--text);text-decoration:none;letter-spacing:.3px}
-.wordmark .mark{display:inline-block;transform:rotate(-45deg);color:var(--accent);margin-right:6px}
-nav .links{margin-left:auto;display:flex;gap:22px;align-items:center}
-nav .links a{color:var(--dim);text-decoration:none;font-size:14.5px;font-weight:500}
-nav .links a:hover{color:var(--text)}
-nav .gh{background:var(--accent);color:#06130c!important;border-radius:10px;padding:7px 15px;font-weight:600}
-nav .dc{background:#5865F2;color:#fff!important;border-radius:10px;padding:7px 15px;font-weight:600}
-.btn.discord{background:#5865F2;color:#fff;border:0}
-.btn.discord:hover{filter:brightness(1.1)}
-.btn.kofi{background:#ff5e5b;color:#fff;border:0}
-.btn.kofi:hover{filter:brightness(1.1)}
-.kf{color:#ff8a88!important}
-@media(max-width:720px){nav .links a:not(.gh):not(.dc){display:none}}
+/* sky background */
+#sky{position:fixed;inset:0;z-index:-2;width:100%;height:100%}
+.aurora{position:fixed;inset:-20% -10% auto -10%;height:90vh;z-index:-1;pointer-events:none;
+  background:radial-gradient(40% 50% at 20% 30%,rgba(78,242,166,.13),transparent 70%),
+             radial-gradient(35% 45% at 80% 10%,rgba(92,214,255,.12),transparent 70%),
+             radial-gradient(30% 40% at 55% 60%,rgba(165,139,255,.09),transparent 70%);
+  filter:blur(20px);animation:drift 22s ease-in-out infinite alternate}
+@keyframes drift{to{transform:translate3d(3%,4%,0) scale(1.08)}}
 
-.hero{position:relative;padding:84px 0 70px}
-.hero .wrap{display:grid;grid-template-columns:1.05fr .95fr;gap:48px;align-items:center}
-@media(max-width:900px){.hero .wrap{grid-template-columns:1fr}}
-.hero h1{font-size:clamp(34px,5vw,54px);line-height:1.12;font-weight:700}
-.hero h1 em{font-style:normal;background:linear-gradient(100deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
-.hero .sub{color:var(--dim);font-size:18.5px;margin-top:18px;max-width:560px}
-.chips{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px}
-.chip{border:1px solid var(--border);border-radius:999px;padding:5px 14px;font-size:13px;color:var(--dim);background:rgba(19,34,26,.5)}
-.cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}
-.btn{background:var(--accent);color:#06130c;border:0;border-radius:12px;padding:13px 24px;font-weight:600;font-size:15.5px;text-decoration:none;display:inline-block;cursor:pointer;transition:transform .15s,filter .15s}
-.btn:hover{filter:brightness(1.12);transform:translateY(-1px)}
-.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--border)}
-.glow{position:absolute;width:640px;height:640px;border-radius:50%;background:radial-gradient(circle,rgba(93,211,158,.14),transparent 65%);top:-140px;right:-160px;pointer-events:none}
+.grain{position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.05;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+/* nav */
+nav{position:sticky;top:0;z-index:50;backdrop-filter:blur(16px) saturate(140%);-webkit-backdrop-filter:blur(16px) saturate(140%);
+  background:rgba(5,8,13,.6);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:26px;height:64px}
+.wordmark{font-weight:700;font-size:20px;color:var(--text)!important;text-decoration:none!important;display:flex;align-items:center;gap:10px}
+.wordmark .dot{width:28px;height:28px;border-radius:50%;border:1.5px solid var(--g);position:relative;overflow:hidden;box-shadow:0 0 16px rgba(78,242,166,.35)}
+.wordmark .dot::before{content:"";position:absolute;inset:0;background:conic-gradient(from 0deg,rgba(78,242,166,.8),transparent 25%);animation:spin 3s linear infinite}
+.wordmark .dot::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:var(--g)}
+@keyframes spin{to{transform:rotate(360deg)}}
+nav .links{margin-left:auto;display:flex;gap:6px;align-items:center}
+nav .links a{color:var(--dim);font-size:14.5px;font-weight:500;padding:7px 12px;border-radius:10px;text-decoration:none}
+nav .links a:hover{color:var(--text);background:rgba(255,255,255,.05)}
+nav .links .pill{color:#04110a;background:var(--g);font-weight:600}
+nav .links .pill:hover{background:var(--g);filter:brightness(1.1)}
+nav .links .dc{background:#5865F2;color:#fff}
+nav .links .dc:hover{background:#5865F2;filter:brightness(1.1)}
+@media(max-width:860px){nav .links a:not(.pill):not(.dc){display:none}}
 
-.device{position:relative;border-radius:22px;padding:14px;background:linear-gradient(160deg,#1a2b21,#0d1712);border:1px solid #2a4936;box-shadow:0 30px 70px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.05)}
-.device img{width:100%;display:block;border-radius:10px}
-.device::after{content:"";position:absolute;right:26px;top:5px;width:44px;height:4px;border-radius:2px;background:#223b2c}
-.stack{position:relative;padding:34px 0 0 0}
-.stack .tablet{position:absolute;top:-6px;right:-14px;width:74%;transform:rotate(3.5deg);z-index:1;border-radius:26px;padding:16px 16px 16px 26px;opacity:.95}
-.stack .tablet::before{content:"";position:absolute;left:9px;top:50%;width:7px;height:7px;border-radius:50%;background:#2e6b45;transform:translateY(-50%)}
-.stack .tablet::after{display:none}
-.stack .main{position:relative;z-index:2;width:88%;margin-top:52px}
-.stack .cap{position:relative;z-index:2;margin-top:16px;font-size:13.5px;color:var(--help);text-align:center}
-.hero .stack .main{animation:float 7s ease-in-out infinite}
-@keyframes float{0%,100%{transform:translateY(0) rotate(.4deg)}50%{transform:translateY(-10px) rotate(-.4deg)}}
-@media(prefers-reduced-motion:reduce){.hero .device{animation:none}}
+/* hero */
+.hero{position:relative;min-height:min(calc(100vh - 64px),920px);display:flex;align-items:center;padding:60px 0 80px}
+.hero .wrap{display:grid;grid-template-columns:.92fr 1.08fr;gap:48px;align-items:center;width:100%}
+.hero .wrap>*{min-width:0}
+@media(max-width:980px){.hero .wrap{grid-template-columns:1fr}.hero{min-height:0}}
+.eyebrow{display:inline-flex;align-items:center;gap:10px;font-size:13px;color:var(--dim);border:1px solid var(--line2);border-radius:999px;padding:6px 14px 6px 8px;background:var(--glass);backdrop-filter:blur(8px)}
+.eyebrow b{background:linear-gradient(90deg,var(--g),var(--c));color:#04110a;border-radius:999px;padding:2px 10px;font-size:12px}
+.eyebrow:hover{text-decoration:none;border-color:var(--g);color:var(--text)}
+.hero h1{font-size:clamp(44px,5.4vw,78px);line-height:.98;font-weight:700;margin-top:26px}
+.hero h1 .grad{background:linear-gradient(100deg,var(--g) 10%,var(--c) 55%,var(--v));-webkit-background-clip:text;background-clip:text;color:transparent;
+  background-size:200% 100%;animation:shine 8s ease-in-out infinite}
+@keyframes shine{50%{background-position:100% 0}}
+.hero .sub{color:var(--dim);font-size:clamp(17px,1.5vw,19.5px);margin-top:24px;max-width:560px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:24px}
+.chip{font-size:12.5px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:4px 12px;background:rgba(255,255,255,.02)}
+.chip::before{content:"✓ ";color:var(--g)}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:34px}
+.btn{display:inline-flex;align-items:center;gap:9px;border-radius:14px;padding:14px 24px;font-weight:600;font-size:15.5px;cursor:pointer;border:0;
+  transition:transform .2s,box-shadow .2s,filter .2s;text-decoration:none!important;font-family:inherit;color:var(--text)}
+.btn:hover{transform:translateY(-2px)}
+.btn.primary{background:linear-gradient(100deg,var(--g),var(--c));color:#04110a;box-shadow:0 10px 40px -10px rgba(78,242,166,.6)}
+.btn.primary:hover{box-shadow:0 14px 50px -8px rgba(78,242,166,.75)}
+.btn.ghost{background:var(--glass);border:1px solid var(--line2);backdrop-filter:blur(8px)}
+.btn.ghost:hover{border-color:var(--c)}
+.btn.discord{background:#5865F2;color:#fff}
+.btn.kofi{background:#ff5e5b;color:#fff}
 
-.relband{background:linear-gradient(90deg,rgba(93,211,158,.12),rgba(155,232,255,.07));border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
-.relband .wrap{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:13px 22px;font-size:14.5px}
-.relband .tag{background:var(--accent);color:#06130c;font-weight:700;border-radius:999px;padding:3px 12px;font-size:12.5px;white-space:nowrap}
+/* the live radar device */
+.rig{position:relative;perspective:1400px}
+.device{position:relative;border-radius:26px;padding:14px;background:linear-gradient(150deg,#1c2735,#0a1018 60%);
+  border:1px solid rgba(255,255,255,.08);box-shadow:0 50px 120px -30px rgba(0,0,0,.9),0 0 0 1px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.08)}
+.device .screen{position:relative;border-radius:12px;overflow:hidden;background:#03060a;aspect-ratio:800/480}
+.device .screen canvas,.device .screen img{display:block;width:100%;height:100%}
+.device .screen::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(130deg,rgba(255,255,255,.07),transparent 40%)}
+.rig .device{transform:rotateY(-12deg) rotateX(6deg);transition:transform .25s ease-out;transform-style:preserve-3d}
+.rig .halo{position:absolute;inset:8% 6%;border-radius:50%;background:radial-gradient(circle,rgba(78,242,166,.25),transparent 65%);filter:blur(40px);z-index:-1}
+.rig .tag{position:absolute;font-size:12px;padding:8px 12px;border-radius:12px;background:var(--glass2);border:1px solid var(--line2);backdrop-filter:blur(10px);
+  color:var(--dim);white-space:nowrap;box-shadow:0 10px 30px rgba(0,0,0,.4);animation:bob 6s ease-in-out infinite}
+.rig .tag b{color:var(--text)}
+.rig .tag .k{color:var(--g)}
+.rig .t1{top:-4%;left:-4%}
+.rig .t2{bottom:2%;right:-3%;animation-delay:-3s}
+.rig .t3{bottom:-8%;left:12%;animation-delay:-1.5s}
+@keyframes bob{50%{transform:translateY(-8px)}}
+@media(max-width:600px){.rig .tag{display:none}}
+
+/* release band */
+.relband{position:relative;z-index:2;border-block:1px solid var(--line);background:linear-gradient(90deg,rgba(78,242,166,.08),rgba(92,214,255,.05),rgba(165,139,255,.06))}
+.relband .wrap{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:14px 24px;font-size:14.5px}
+.relband .tag{background:var(--g);color:#04110a;font-weight:700;border-radius:999px;padding:3px 12px;font-size:12.5px;white-space:nowrap}
 .relband span{color:var(--dim)}
 .relband a{white-space:nowrap;font-weight:600}
-.strip{border-top:1px solid var(--border);border-bottom:1px solid var(--border);background:var(--bg2)}
-.strip .wrap{display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;padding:20px 22px}
-.stat{text-align:center;flex:1;min-width:130px}
-.stat b{display:block;font-family:"Space Grotesk";font-size:24px;color:var(--accent)}
+
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(6,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;margin-top:70px}
+@media(max-width:900px){.stats{grid-template-columns:repeat(3,1fr)}}
+.stat{background:var(--bg2);padding:26px 14px;text-align:center}
+.stat .num{display:block;font-size:34px;font-weight:700;background:linear-gradient(180deg,#fff,#9ab);-webkit-background-clip:text;background-clip:text;color:transparent}
 .stat span{font-size:13px;color:var(--help)}
 
-section{padding:72px 0 6px}
-h2{font-size:31px;font-weight:700;margin-bottom:8px}
-.lede{color:var(--dim);max-width:640px;margin-bottom:30px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
-.card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:22px;transition:transform .18s,border-color .18s}
-.card:hover{transform:translateY(-3px);border-color:#35604a}
-.card b{display:block;font-size:16.5px;margin-bottom:7px}
-.card p{font-size:14.5px;color:var(--dim)}
-.card .ic{font-size:22px;color:var(--accent);display:block;margin-bottom:10px}
+/* sections */
+section{padding:110px 0 0}
+.kicker{font-family:"JetBrains Mono",monospace;font-size:12.5px;color:var(--g);letter-spacing:.14em;text-transform:uppercase}
+h2{font-size:clamp(32px,4.2vw,54px);font-weight:700;line-height:1.05;margin:12px 0 16px}
+h2 .grad{background:linear-gradient(100deg,var(--g),var(--c));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{color:var(--dim);max-width:660px;font-size:17.5px;margin-bottom:42px}
 
-.gal{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:22px}
-.gal figure{margin:0}
-.gal .device{padding:10px;border-radius:16px}
-.gal .device::after{display:none}
-.gal figcaption{padding:12px 6px 0;font-size:13.5px;color:var(--dim)}
+/* bento */
+.bento{display:grid;grid-template-columns:repeat(6,1fr);gap:16px}
+.cell{position:relative;grid-column:span 2;border-radius:var(--r);padding:28px;background:var(--glass);border:1px solid var(--line);
+  backdrop-filter:blur(10px);overflow:hidden;transition:border-color .3s,transform .3s}
+.cell:hover{border-color:var(--line2);transform:translateY(-3px)}
+.cell::before{content:"";position:absolute;inset:0;background:radial-gradient(500px circle at var(--mx,50%) var(--my,0%),rgba(92,214,255,.09),transparent 40%);opacity:0;transition:opacity .3s;pointer-events:none}
+.cell:hover::before{opacity:1}
+.cell.w3{grid-column:span 3}.cell.w4{grid-column:span 4}
+@media(max-width:900px){.cell,.cell.w3,.cell.w4{grid-column:span 6}}
+.cell h3{font-size:21px;margin:16px 0 8px}
+.cell p{color:var(--dim);font-size:15px}
+.ico{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(140deg,rgba(78,242,166,.18),rgba(92,214,255,.08));border:1px solid rgba(78,242,166,.25)}
+.ico svg{width:24px;height:24px;stroke:var(--g);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.cell .shot{margin:22px -28px -28px 30%;border-radius:14px 0 0 0;overflow:hidden;border:1px solid var(--line2);border-right:0;border-bottom:0;box-shadow:0 -20px 60px rgba(0,0,0,.5)}
+.cell .shot img{display:block;width:100%}
+@media(max-width:900px){.cell .shot{margin-left:0}}
+.cell .art{position:absolute;right:-30px;bottom:-30px;width:220px;opacity:.5;pointer-events:none}
+.mini{display:flex;flex-wrap:wrap;gap:6px;margin-top:16px}
+.mini span{font-size:12px;color:var(--dim);border:1px solid var(--line);border-radius:8px;padding:3px 9px;background:rgba(0,0,0,.2)}
 
-table{width:100%;border-collapse:collapse;font-size:14.5px;background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:hidden}
-th{color:var(--help);text-align:left;padding:12px 14px;border-bottom:1px solid var(--border);font-weight:600;font-size:13px;text-transform:uppercase;letter-spacing:.5px}
-td{padding:12px 14px;border-bottom:1px solid rgba(35,64,47,.4);color:var(--dim)}
-tr:last-child td{border-bottom:0}
-td:first-child{color:var(--text);font-weight:500}
-.note{color:var(--help);font-size:14px;margin-top:12px}
+/* steps */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;counter-reset:s}
+@media(max-width:800px){.steps{grid-template-columns:1fr}}
+.step{border-radius:var(--r);padding:28px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.03),transparent)}
+.step::before{counter-increment:s;content:"0" counter(s);font-family:"JetBrains Mono",monospace;font-size:13px;color:var(--g);display:block;margin-bottom:28px}
+.step h3{font-size:22px;margin-bottom:6px}
+.step p{color:var(--dim);font-size:15px}
 
-.flash{background:var(--panel);border:1px solid var(--border);border-radius:20px;padding:30px;margin-top:6px}
-.btnrow{display:flex;align-items:center;gap:16px;margin:16px 0;flex-wrap:wrap}
-.warnbox{border:1px solid #ffd166;background:rgba(255,209,102,.08);border-radius:14px;padding:16px 20px;margin:18px 0 22px;font-size:14.5px;line-height:1.5}
-.warnbox b{color:#ffd166}
-esp-web-install-button{--esp-tools-button-color:var(--accent);--esp-tools-button-text-color:#06120b}
-.dim{color:var(--help);font-size:14px}
-code{background:var(--card);border:1px solid var(--border);border-radius:6px;padding:1px 7px;font-size:13px;color:#cfe4d6}
+/* gallery */
+.gal-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap}
+.gal-nav{display:flex;gap:8px;margin-bottom:42px}
+.gal-nav button{width:46px;height:46px;border-radius:50%;border:1px solid var(--line2);background:var(--glass);color:var(--text);font-size:18px;cursor:pointer;transition:border-color .2s}
+.gal-nav button:hover{border-color:var(--g)}
+.gal{display:flex;gap:22px;overflow-x:auto;scroll-snap-type:x mandatory;padding:6px 24px 30px;scrollbar-width:none;
+  margin:0 calc(50% - 50vw);padding-left:max(24px,calc(50vw - 576px));padding-right:max(24px,calc(50vw - 576px))}
+.gal::-webkit-scrollbar{display:none}
+.gal figure{flex:0 0 min(560px,82vw);scroll-snap-align:center}
+.gal .device{padding:10px;border-radius:20px;transition:transform .35s}
+.gal figure:hover .device{transform:translateY(-6px)}
+.gal figcaption{padding:14px 6px 0;font-size:14px;color:var(--dim)}
+.gal figcaption b{color:var(--text);display:block;font-size:15.5px}
 
-footer{margin-top:80px;border-top:1px solid var(--border);background:var(--bg2)}
-footer .wrap{padding:34px 22px;display:flex;gap:18px;flex-wrap:wrap;justify-content:space-between;color:var(--help);font-size:14px}
-footer a{color:var(--dim);text-decoration:none;margin-right:16px}
-footer a:hover{color:var(--accent)}
+/* boards */
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin:-14px 0 26px}
+.filters button{font:inherit;font-size:14px;color:var(--dim);background:var(--glass);border:1px solid var(--line);border-radius:999px;padding:8px 16px;cursor:pointer;transition:.2s}
+.filters button:hover{color:var(--text);border-color:var(--line2)}
+.filters button.on{color:#04110a;background:var(--g);border-color:var(--g);font-weight:600}
+.boards{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+.board{position:relative;display:flex;flex-direction:column;border-radius:var(--r);padding:24px;background:var(--glass);border:1px solid var(--line);
+  backdrop-filter:blur(10px);transition:border-color .25s,transform .25s,opacity .3s}
+.board:hover{border-color:var(--line2);transform:translateY(-3px)}
+.board.hide{display:none}
+.board .top{display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+.badge{font-family:"JetBrains Mono",monospace;font-size:11px;font-weight:600;border-radius:7px;padding:3px 8px;letter-spacing:.04em}
+.badge.s3{color:var(--c);background:rgba(92,214,255,.1);border:1px solid rgba(92,214,255,.25)}
+.badge.p4{color:var(--v);background:rgba(165,139,255,.12);border:1px solid rgba(165,139,255,.3)}
+.badge.star{color:var(--amber);background:rgba(255,195,92,.1);border:1px solid rgba(255,195,92,.28)}
+.board .price{margin-left:auto;font-family:"Space Grotesk";font-weight:600;color:var(--text)}
+.board h3{font-size:19px;line-height:1.25}
+.board .spec{font-family:"JetBrains Mono",monospace;font-size:12.5px;color:var(--help);margin:6px 0 12px}
+.board p{font-size:14px;color:var(--dim);flex:1}
+.board .inst{display:flex;flex-direction:column;gap:10px;margin-top:18px}
+.board .inst small{color:var(--help);font-size:12.5px}
+esp-web-install-button button{font:600 14.5px Inter,sans-serif;width:100%;border:0;border-radius:12px;padding:12px 18px;cursor:pointer;
+  background:linear-gradient(100deg,var(--g),var(--c));color:#04110a;transition:filter .2s,transform .2s}
+esp-web-install-button button:hover{filter:brightness(1.1);transform:translateY(-1px)}
+esp-web-install-button button.alt{background:transparent;color:var(--text);border:1px solid var(--line2)}
+esp-web-install-button [slot=unsupported],esp-web-install-button [slot=not-allowed]{font-size:13px;color:var(--amber);border:1px dashed rgba(255,195,92,.4);border-radius:12px;padding:10px 12px;display:block}
+.board.android .inst a{width:100%;justify-content:center}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:16px;margin-top:26px}
+.note{border-radius:16px;padding:20px 22px;border:1px solid var(--line);background:rgba(255,255,255,.02);font-size:14.5px;color:var(--dim)}
+.note b{color:var(--text);display:block;margin-bottom:4px}
+.note.warn{border-color:rgba(255,195,92,.3);background:rgba(255,195,92,.05)}
+.note.warn b{color:var(--amber)}
+code{font-family:"JetBrains Mono",monospace;font-size:12.5px;background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:#d6e4f2}
+
+/* docs + data */
+.docs{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+@media(max-width:800px){.docs{grid-template-columns:1fr}}
+.doc{display:block;border-radius:var(--r);padding:26px;border:1px solid var(--line);background:var(--glass);color:var(--text)!important;text-decoration:none!important;transition:.25s}
+.doc:hover{border-color:var(--g);transform:translateY(-3px)}
+.doc h3{font-size:19px;margin:14px 0 6px;display:flex;justify-content:space-between}
+.doc h3::after{content:"→";color:var(--g);transition:transform .25s}
+.doc:hover h3::after{transform:translateX(4px)}
+.doc p{color:var(--dim);font-size:14.5px}
+.marquee{overflow:hidden;border-block:1px solid var(--line);margin-top:10px;mask-image:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent)}
+.marquee .track{display:flex;gap:46px;width:max-content;padding:22px 0;animation:scroll 40s linear infinite}
+.marquee:hover .track{animation-play-state:paused}
+.marquee a{font-family:"Space Grotesk";font-size:20px;font-weight:600;color:var(--help);white-space:nowrap;text-decoration:none}
+.marquee a:hover{color:var(--text)}
+@keyframes scroll{to{transform:translateX(-50%)}}
+.fine{color:var(--help);font-size:14px;margin-top:20px;max-width:900px}
+
+/* support */
+.support{position:relative;border-radius:28px;padding:64px 30px;text-align:center;overflow:hidden;border:1px solid var(--line2);
+  background:radial-gradient(80% 120% at 50% 0%,rgba(255,94,91,.14),transparent 60%),var(--glass)}
+.support h2{margin-top:0}
+.support p{color:var(--dim);max-width:560px;margin:0 auto 26px;font-size:17px}
+
+footer{margin-top:110px;border-top:1px solid var(--line);background:rgba(5,8,13,.7)}
+footer .wrap{padding:36px 24px;display:flex;gap:18px;flex-wrap:wrap;justify-content:space-between;align-items:center;color:var(--help);font-size:14px}
+footer a{color:var(--dim);margin-right:18px}
+
+/* reveal */
+.rv{opacity:0;transform:translateY(26px);transition:opacity .8s cubic-bezier(.2,.7,.2,1),transform .8s cubic-bezier(.2,.7,.2,1)}
+.rv.in{opacity:1;transform:none}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .rv{opacity:1;transform:none}
+  .rig .device{transform:none}
+}
 </style>
 </head>
 <body>
+<canvas id="sky" aria-hidden="true"></canvas>
+<div class="aurora" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
 
 <nav><div class="wrap">
-  <a class="wordmark" href="#"><span class="mark">&#9992;</span>esp32flight</a>
+  <a class="wordmark" href="#"><span class="dot"></span>esp32flight</a>
   <div class="links">
     <a href="#features">Features</a>
     <a href="#screens">Screens</a>
-    <a href="#hardware">Hardware</a>
-    <a href="#install">Install</a>
+    <a href="#install">Boards &amp; install</a>
     <a href="https://github.com/theqkash/esp32flight/wiki">Wiki</a>
-    <a class="kf" href="https://ko-fi.com/theqkash">Ko-fi &#10084;</a>
+    <a href="https://ko-fi.com/theqkash" style="color:#ff8a88">Ko-fi &#10084;</a>
     <a class="dc" href="https://discord.gg/CwH8XKRnpz">Discord</a>
-    <a class="gh" href="https://github.com/theqkash/esp32flight">GitHub</a>
+    <a class="pill" href="https://github.com/theqkash/esp32flight">GitHub</a>
   </div>
 </div></nav>
 
-<div class="hero">
-  <div class="glow"></div>
+<header class="hero">
   <div class="wrap">
     <div>
-      <h1>Your sky,<br><em>on your desk.</em></h1>
-      <p class="sub">A standalone flight radar on a single ESP32 board with a touchscreen.
-      Every aircraft around you with routes, airline logos, photos and flyover alerts -
-      plus rain, airspace, harbour ships and the ISS if you want them. After the first day
-      your local map even renders with no internet at all.</p>
+      <a class="eyebrow" href="https://github.com/theqkash/esp32flight/releases/latest"><b>0.4.10</b> Smooth landing is out &rarr;</a>
+      <h1>Your sky,<br><span class="grad">on your desk.</span></h1>
+      <p class="sub">A standalone flight radar on a single ESP32 touchscreen board. Every aircraft
+      around you with its route, airline, photo and flyover alerts, and after dusk the satellites,
+      the ISS and the aurora too. Your local map keeps working even with the internet down.</p>
       <div class="chips">
         <span class="chip">no server</span><span class="chip">no subscriptions</span>
         <span class="chip">no accounts</span><span class="chip">open source, MIT</span>
       </div>
       <div class="cta">
-        <a class="btn" href="#install">Flash from your browser</a>
+        <a class="btn primary" href="#install">Flash from your browser</a>
         <a class="btn ghost" href="https://github.com/theqkash/esp32flight/releases/latest">Android APK</a>
-        <a class="btn discord" href="https://discord.gg/CwH8XKRnpz">Join the Discord</a>
-        <a class="btn kofi" href="https://ko-fi.com/theqkash">&#9749; Support on Ko-fi</a>
+        <a class="btn discord" href="https://discord.gg/CwH8XKRnpz">Discord</a>
       </div>
     </div>
-    <div class="stack">
-      <div class="device tablet"><img src="https://raw.githubusercontent.com/theqkash/esp32flight/main/docs/stats.png" alt="esp32flight on an Android tablet"></div>
-      <div class="device main"><img src="https://raw.githubusercontent.com/theqkash/esp32flight/main/docs/detail.png" alt="esp32flight on the ESP32 board"></div>
-      <div class="cap">One core, two homes: a $15&ndash;35 ESP32 board or any Android tablet since 5.0.</div>
+    <div class="rig" id="rig">
+      <div class="halo"></div>
+      <div class="device"><div class="screen"><canvas id="radar" width="800" height="480" aria-label="The radar view of esp32flight over New York, with simulated traffic"></canvas></div></div>
+      <div class="tag t1"><span class="k">&#9679;</span> <b id="tagN">40</b> aircraft within 100 km</div>
+      <div class="tag t2">&#9992; passes over you in <b>~3 min</b></div>
+      <div class="tag t3">&#128752; ISS rises <b>NW</b> at 18:42</div>
     </div>
   </div>
-</div>
+</header>
 
 <div class="relband"><div class="wrap">
   <span class="tag">NEW &middot; 0.4.10</span>
@@ -164,182 +293,289 @@ footer a:hover{color:var(--accent)}
   <a href="https://github.com/theqkash/esp32flight/releases/tag/v0.4.10">Release notes &rarr;</a>
 </div></div>
 
-<div class="strip"><div class="wrap">
-  <div class="stat"><b>~10 s</b><span>cold boot to live traffic</span></div>
-  <div class="stat"><b>$15&ndash;75</b><span>one board, no extras</span></div>
-  <div class="stat"><b>13 + &#128241;</b><span>board configs + Android build</span></div>
-  <div class="stat"><b>3</b><span>ADS-B networks, merged live</span></div>
-  <div class="stat"><b>0</b><span>required accounts or API keys</span></div>
-  <div class="stat"><b>MIT</b><span>license</span></div>
-</div></div>
+<div class="wrap">
+  <div class="stats rv">
+    <div class="stat"><span class="num" data-to="10" data-pre="~" data-suf=" s">~10 s</span><span>cold boot to live traffic</span></div>
+    <div class="stat"><span class="num">$15&ndash;75</span><span>one board, no extras</span></div>
+    <div class="stat"><span class="num" data-to="14">14</span><span>boards + Android</span></div>
+    <div class="stat"><span class="num" data-to="3">3</span><span>ADS-B networks, merged live</span></div>
+    <div class="stat"><span class="num" data-to="0">0</span><span>required accounts or keys</span></div>
+    <div class="stat"><span class="num">MIT</span><span>license</span></div>
+  </div>
+</div>
 
 <section id="features"><div class="wrap">
-  <h2>Everything a window seat wishes it knew</h2>
-  <p class="lede">Point it at your Wi-Fi and it starts talking directly to open, free data networks.
+  <div class="kicker rv">What it does</div>
+  <h2 class="rv">Everything a window seat<br><span class="grad">wishes it knew.</span></h2>
+  <p class="lede rv">Point it at your Wi-Fi and it talks directly to open, free data networks.
   Your location and history never leave the device.</p>
-  <div class="cards">
-    <div class="card"><span class="ic">&#9992;</span><b>Live radar of your sky</b><p>Aircraft within 2&ndash;460 km, merged live from three community ADS-B networks (or your own dump1090 antenna). List, detail card, zoomable real-map radar, session stats and a phosphor retro CRT view.</p></div>
-    <div class="card"><span class="ic">&#128506;</span><b>Who, where, whither</b><p>Airline with logo, route with cities and flags, progress bar, photo of the exact airframe, ETA in the destination's local time and a spotter line telling you where to look. Routes are position-verified, cross-checked between databases and evicted the moment the flight contradicts them.</p></div>
-    <div class="card"><span class="ic">&#127754;</span><b>More than planes</b><p>Optional layers, each one switch: rain radar, airspace zones, weather balloons, harbour ships with destinations, and the ISS when it crosses your sky.</p></div>
-    <div class="card"><span class="ic">&#128276;</span><b>Alerts that find you</b><p>Emergency squawks, watchlist hits and &bdquo;passes over you in ~3 min&rdquo; pushed to your phone via ntfy.sh; webhooks for Node-RED and n8n; Home Assistant sensors over MQTT.</p></div>
-    <div class="card"><span class="ic">&#128421;</span><b>A real web panel</b><p>Every setting in the browser, a live map, spotting history, Prometheus metrics and a documented JSON API with a full data-model reference.</p></div>
-    <div class="card"><span class="ic">&#128295;</span><b>Honest engineering</b><p>Hackable C on ESP-IDF with an Android build of the same core for retired tablets. Aviation or metric units, English and Polish, 7 themes, OTA updates with a wrong-board guard, offline map cache, and a <a href="https://github.com/theqkash/esp32flight/wiki">wiki that documents every switch</a>.</p></div>
+  <div class="bento">
+    <div class="cell w4 rv">
+      <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12 19 6"/></svg></div>
+      <h3>A live radar of your sky</h3>
+      <p>Aircraft within 2&ndash;460 km, merged live from community ADS-B networks or your own dump1090 antenna.
+      They glide smoothly between updates and leave altitude-coloured trails across a real map.
+      List, flight card, zoomable radar, session stats and a phosphor CRT view.</p>
+      <div class="mini"><span>adsb.lol</span><span>adsb.fi</span><span>airplanes.live</span><span>your own receiver</span></div>
+      <div class="shot"><img src="img/map-view.png" alt="radar over New York with 78 aircraft" loading="lazy"></div>
+    </div>
+    <div class="cell w2 rv">
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M3 18c4-8 14-8 18 0"/><circle cx="3" cy="18" r="1.5"/><circle cx="21" cy="18" r="1.5"/><path d="m12 9 2-2"/></svg></div>
+      <h3>Who, where, whither</h3>
+      <p>Airline with logo, route with cities and flags, progress, ETA in local time and a photo of the exact airframe.
+      Routes are checked against the aircraft's real position.</p>
+    </div>
+    <div class="cell w2 rv">
+      <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M4 16c3-1 13-7 16-11"/><path d="M5 5l.01 0M19 18l.01 0M17 3l.01 0"/></svg></div>
+      <h3>Look further up</h3>
+      <p>After dusk: the sunlit satellites in your sky, computed on the device, a push before a high ISS pass, and aurora alerts from NOAA's K index.</p>
+    </div>
+    <div class="cell w2 rv">
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M3 15c3 3 6 3 9 0s6-3 9 0"/><path d="M3 19c3 3 6 3 9 0s6-3 9 0"/><path d="M7 11V5l5-2 5 2v6"/></svg></div>
+      <h3>More than planes</h3>
+      <p>Optional layers, one switch each: rain radar, airspace zones, weather balloons and harbour ships with their destinations.</p>
+    </div>
+    <div class="cell w2 rv">
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg></div>
+      <h3>Alerts that find you</h3>
+      <p>Emergency squawks, watchlist hits, tracked flights taking off and &bdquo;passes over you in ~3 min&rdquo;,
+      pushed via ntfy.sh, webhooks or Home Assistant over MQTT.</p>
+    </div>
+    <div class="cell w3 rv">
+      <div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
+      <h3>A real web panel</h3>
+      <p>Every setting in the browser, a live map, spotting history, backups, Prometheus metrics and a documented JSON API.</p>
+    </div>
+    <div class="cell w3 rv">
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg></div>
+      <h3>Honest engineering</h3>
+      <p>Hackable C on ESP-IDF, with an Android build of the same core for retired tablets. Aviation or metric units,
+      English, Polish and Hungarian, 7 themes, OTA updates with a wrong-board guard and a
+      <a href="https://github.com/theqkash/esp32flight/wiki">wiki that documents every switch</a>.</p>
+    </div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <div class="kicker rv">How it works</div>
+  <h2 class="rv">Two minutes from box <span class="grad">to sky.</span></h2>
+  <div class="steps" style="margin-top:36px">
+    <div class="step rv"><h3>Flash</h3><p>Plug the board into USB and press Install below, in Chrome or Edge. Firmware, logos, maps and the airport database go on in one go.</p></div>
+    <div class="step rv"><h3>Connect</h3><p>The board opens its own Wi-Fi setup page. Pick your network and your location, by name or on the map.</p></div>
+    <div class="step rv"><h3>Look up</h3><p>Traffic appears about ten seconds after a cold boot. From then on, updates arrive over the air from the web panel.</p></div>
   </div>
 </div></section>
 
 <section id="screens"><div class="wrap">
-  <h2>Screens</h2>
-  <p class="lede">Straight off the device - real captures, real traffic (the radar spent this week
-  visiting Frankfurt, Rotterdam and Taipei).</p>
-  <div class="gal">
-    <figure><div class="device"><img src="img/route-map.png" alt="route map Frankfurt to Hong Kong" loading="lazy"></div><figcaption>Half a globe on 800&times;480: Lufthansa to Hong Kong, live position, rain on the way</figcaption></figure>
-    <figure><div class="device"><img src="img/radar-view.png" alt="radar with ship clusters near Rotterdam" loading="lazy"></div><figcaption>Radar over Rotterdam: tappable planes, harbour ships collapsing into cluster badges</figcaption></figure>
-    <figure><div class="device"><img src="img/flight-card.png" alt="flight detail card" loading="lazy"></div><figcaption>The flight card: route, progress, spotter line and the stats that matter</figcaption></figure>
-    <figure><div class="device"><img src="img/ambient-map.png" alt="ambient screensaver" loading="lazy"></div><figcaption>Ambient screensaver: your observation circle, every aircraft, clock and weather</figcaption></figure>
-    <figure><div class="device"><img src="img/ambient-retro.png" alt="retro screensaver" loading="lazy"></div><figcaption>Or the retro CRT as a screensaver, sweeping all night</figcaption></figure>
-    <figure><div class="device"><img src="img/stats-view.png" alt="session statistics" loading="lazy"></div><figcaption>Session stats: records, hourly chart, top airlines, METAR raw or decoded</figcaption></figure>
-    <figure><div class="device"><img src="img/list-ships.png" alt="ship detail card" loading="lazy"></div><figcaption>Ships get full cards too: destination, speed, MMSI - one list for sky and sea</figcaption></figure>
-    <figure><div class="device"><img src="https://raw.githubusercontent.com/theqkash/esp32flight/main/docs/photo.png" alt="aircraft photo" loading="lazy"></div><figcaption>The exact airframe, courtesy of planespotters.net</figcaption></figure>
-    <figure><div class="device"><img src="https://raw.githubusercontent.com/theqkash/esp32flight/main/docs/web-panel.png" alt="web panel" loading="lazy"></div><figcaption>The web panel: live map, history, backup and every setting</figcaption></figure>
+  <div class="gal-head">
+    <div>
+      <div class="kicker rv">Screens</div>
+      <h2 class="rv">Straight off <span class="grad">the device.</span></h2>
+      <p class="lede rv" style="margin-bottom:42px">Real captures from a 0.4.10 board with real traffic over New York, Christmas Eve 2026.</p>
+    </div>
+    <div class="gal-nav"><button id="gPrev" aria-label="Previous">&larr;</button><button id="gNext" aria-label="Next">&rarr;</button></div>
   </div>
-</div></section>
-
-<section id="hardware"><div class="wrap">
-  <h2>Hardware</h2>
-  <p class="lede">One board, a USB-C cable and Wi-Fi. No soldering, no extra parts, nothing to assemble.</p>
-  <table>
-    <tr><th>Board</th><th>Screen</th><th>Price</th><th>Notes</th></tr>
-    <tr><td>Waveshare ESP32-S3 Touch LCD 7</td><td>7&Prime; 800&times;480</td><td>about $35</td><td>the original target, best tested</td></tr>
-    <tr><td>Waveshare ESP32-S3 Touch LCD 4.3 / 4.3B / 5</td><td>4.3&ndash;5&Prime; 800&times;480</td><td>about $20</td><td>16 MB build, or 8 MB for N8R8 units</td></tr>
-    <tr><td>Waveshare ESP32-S3 Touch LCD 7B</td><td>7&Prime; 1024&times;600</td><td>about $40</td><td>sharpest panel, real brightness control</td></tr>
-    <tr><td>Guition JC8048W550</td><td>5&Prime; 800&times;480</td><td>about $15</td><td>the budget pick</td></tr>
-    <tr><td>Sunton ESP32-4827S043 (C or R touch)</td><td>4.3&Prime; 480&times;272</td><td>about $15</td><td>community-contributed; UI downscales cleanly</td></tr>
-    <tr><td>Sunton ESP32-8048S070 and clones</td><td>7&Prime; 800&times;480</td><td>about $22</td><td>colors and centering bench-tuned by the community</td></tr>
-    <tr><td>Elecrow CrowPanel 5.0</td><td>5&Prime; 800&times;480</td><td>about $25</td><td>4 MB class: updates via the flasher, logos on demand</td></tr>
-    <tr><td>Elecrow CrowPanel 7.0 and 7&Prime; Amazon rebrands</td><td>7&Prime; 800&times;480</td><td>about $30</td><td>4 MB class; most unbranded Amazon 7&Prime; boards are this</td></tr>
-    <tr><td>Waveshare ESP32-S3 Touch LCD 7C BOX</td><td>7&Prime; 800&times;480</td><td>about $70</td><td>enclosure, battery and audio hardware on board</td></tr>
-    <tr><td>BigTreeTech Panda Touch</td><td>5&Prime; 800&times;480</td><td>about $75</td><td>the Bambu pendant reborn; replaces its stock firmware</td></tr>
-    <tr><td>M5Stack Tab5</td><td>5&Prime; 1280&times;720</td><td>about $60</td><td>ESP32-P4, portable with a battery; all three panel generations</td></tr>
-    <tr><td>Elecrow CrowPanel Advance 7.0 (V1.2+)</td><td>7&Prime; 800&times;480</td><td>about $35</td><td>the newer Advance series, real backlight dimming</td></tr>
-    <tr><td>Guition JC8012P4A1</td><td>10.1&Prime; 800&times;1280</td><td>about $40</td><td>ESP32-P4, the biggest screen of the fleet</td></tr>
-    <tr><td>Elecrow CrowPanel Advanced 10.1 ESP32-P4</td><td>10.1&Prime; 1024&times;600</td><td>see Elecrow</td><td>ESP32-P4, real backlight dimming, confirmed by its first owner</td></tr>
-  </table>
-  <p class="note">Not sure about your flash size? Check the metal module: N16R8 = 16 MB, N8R8 = 8 MB,
-  N4R8 = 4 MB. Unbranded 7&Prime; board? See the identification hint under the flash buttons.
-  An old Android tablet (5.0+) works too - same firmware core, packaged as an APK.
-  New boards hatch on the <a href="beta.html">test builds page</a> - right now that is where the
-  10.1&Prime; JC8012P4A1 panel V2 and V3 (ESP32-P4 v3.x) builds wait for their first owners.</p>
+  <div class="gal" id="gal">
+    <figure><div class="device"><div class="screen"><img src="img/route-map.png" alt="route map Tokyo Haneda to New York JFK" loading="lazy"></div></div><figcaption><b>Half a globe on 800&times;480</b>JAL6 from Tokyo, 25 km from touchdown at JFK</figcaption></figure>
+    <figure><div class="device"><div class="screen"><img src="img/radar-view.png" alt="radar over New York with aircraft trails" loading="lazy"></div></div><figcaption><b>Radar over New York</b>64 aircraft, altitude colours, trails into JFK, LGA and EWR</figcaption></figure>
+    <figure><div class="device"><div class="screen"><img src="img/flight-card.png" alt="flight detail card for JAL6" loading="lazy"></div></div><figcaption><b>The flight card</b>Route, progress, spotter line and the stats that matter</figcaption></figure>
+    <figure><div class="device"><div class="screen"><img src="img/map-world.png" alt="map view with a KLM flight from Amsterdam" loading="lazy"></div></div><figcaption><b>The map view</b>Where the selected flight came from, on a day-night globe</figcaption></figure>
+    <figure><div class="device"><div class="screen"><img src="img/ambient-map.png" alt="ambient screensaver" loading="lazy"></div></div><figcaption><b>Sky screensaver</b>Your observation circle, every aircraft, clock and weather</figcaption></figure>
+    <figure><div class="device"><div class="screen"><img src="img/retro-view.png" alt="retro phosphor radar view over New York" loading="lazy"></div></div><figcaption><b>Retro CRT</b>A phosphor scope with a fading sweep, as a view or a screensaver all night</figcaption></figure>
+    <figure><div class="device"><div class="screen"><img src="img/stats-view.png" alt="session statistics" loading="lazy"></div></div><figcaption><b>Session stats</b>Records, hourly chart, top airlines, METAR raw or decoded</figcaption></figure>
+    <figure><div class="device"><div class="screen"><img src="img/list-ships.png" alt="ship detail card" loading="lazy"></div></div><figcaption><b>Ships too</b>Destination, speed, MMSI: one list for sky and sea</figcaption></figure>
+    <figure><div class="device"><div class="screen"><img src="https://raw.githubusercontent.com/theqkash/esp32flight/main/docs/photo.png" alt="aircraft photo" loading="lazy"></div></div><figcaption><b>The exact airframe</b>Courtesy of planespotters.net</figcaption></figure>
+    <figure><div class="device"><div class="screen" style="aspect-ratio:auto"><img src="https://raw.githubusercontent.com/theqkash/esp32flight/main/docs/web-panel.png" alt="web panel" loading="lazy" style="height:auto"></div></div><figcaption><b>The web panel</b>Live map, history, backup and every setting</figcaption></figure>
+  </div>
 </div></section>
 
 <section id="install"><div class="wrap">
-  <h2>Install in two minutes</h2>
-  <p class="lede">Connect the board over USB, click Install, pick the serial port. Everything -
-  firmware, airline logos, maps, airport database - is written in one go. Chrome or Edge on desktop
-  required (Web Serial).</p>
-  <div class="warnbox">
-    <b>FlightAware users:</b> firmware before 0.4.7 could use up AeroAPI credits very quickly.
-    0.4.7 keeps every FlightAware call under a monthly budget you set (900 by default, inside the
-    free Personal credit) and shows the calls and estimated cost in the web panel. Update before
-    you put a key back in.
+  <div class="kicker rv">Boards &amp; install</div>
+  <h2 class="rv">Pick your board, <span class="grad">press install.</span></h2>
+  <p class="lede rv">One board, a USB-C cable and Wi-Fi. No soldering, nothing to assemble.
+  Flashing needs Chrome or Edge on a desktop (Web Serial).</p>
+  <div class="filters rv" id="filters">
+    <button class="on" data-f="all">All</button>
+    <button data-f="s3">ESP32-S3</button>
+    <button data-f="p4">ESP32-P4</button>
+    <button data-f="big">7&Prime; and up</button>
+    <button data-f="cheap">Under $25</button>
   </div>
-  <div class="flash">
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest.json"></esp-web-install-button>
-      <span class="dim">16 MB boards: Waveshare 7 and most others</span>
+  <div class="boards" id="boards">
+
+    <div class="board rv" data-tags="s3 big">
+      <div class="top"><span class="badge s3">ESP32-S3</span><span class="badge star">BEST TESTED</span><span class="price">~$35</span></div>
+      <h3>Waveshare ESP32-S3 Touch LCD 7</h3>
+      <div class="spec">7&Prime; &middot; 800&times;480</div>
+      <p>The original target and the reference board.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest.json"><button slot="activate">Install</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-8mb.json"></esp-web-install-button>
-      <span class="dim">8 MB boards: Waveshare 4.3 with the N8R8 module</span>
+
+    <div class="board rv" data-tags="s3 cheap">
+      <div class="top"><span class="badge s3">ESP32-S3</span><span class="price">~$20</span></div>
+      <h3>Waveshare ESP32-S3 Touch LCD 4.3 / 4.3B / 5</h3>
+      <div class="spec">4.3&ndash;5&Prime; &middot; 800&times;480</div>
+      <p>The 16 MB build for most units, the 8 MB one for the N8R8 module (read it off the metal can).</p>
+      <div class="inst">
+        <esp-web-install-button manifest="manifest.json"><button slot="activate">Install (16 MB, N16R8)</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button>
+        <esp-web-install-button manifest="manifest-8mb.json"><button slot="activate" class="alt">Install (8 MB, N8R8)</button><span slot="unsupported"></span></esp-web-install-button>
+      </div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-guition.json"></esp-web-install-button>
-      <span class="dim">Guition JC8048W550</span>
+
+    <div class="board rv" data-tags="s3 big">
+      <div class="top"><span class="badge s3">ESP32-S3</span><span class="price">~$40</span></div>
+      <h3>Waveshare ESP32-S3 Touch LCD 7B</h3>
+      <div class="spec">7&Prime; &middot; 1024&times;600</div>
+      <p>The sharpest panel, with real brightness control.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest-7b.json"><button slot="activate">Install</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-7b.json"></esp-web-install-button>
-      <span class="dim">Waveshare 7B (1024&times;600)</span>
+
+    <div class="board rv" data-tags="s3 cheap">
+      <div class="top"><span class="badge s3">ESP32-S3</span><span class="badge star">BUDGET PICK</span><span class="price">~$15</span></div>
+      <h3>Guition JC8048W550</h3>
+      <div class="spec">5&Prime; &middot; 800&times;480</div>
+      <p>The cheapest way into the fleet.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest-guition.json"><button slot="activate">Install</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-sunton43.json"></esp-web-install-button>
-      <span class="dim">Sunton ESP32-4827S043 (4.3&quot;, capacitive)</span>
+
+    <div class="board rv" data-tags="s3 cheap">
+      <div class="top"><span class="badge s3">ESP32-S3</span><span class="price">~$15</span></div>
+      <h3>Sunton ESP32-4827S043</h3>
+      <div class="spec">4.3&Prime; &middot; 480&times;272</div>
+      <p>Community-contributed; the UI scales down cleanly. Capacitive touch here; the resistive (R) build is in the release files.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest-sunton43.json"><button slot="activate">Install</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-tab5.json"></esp-web-install-button>
-      <span class="dim">M5Stack Tab5</span>
+
+    <div class="board rv" data-tags="s3 big cheap">
+      <div class="top"><span class="badge s3">ESP32-S3</span><span class="price">~$22</span></div>
+      <h3>Sunton ESP32-8048S070 and clones</h3>
+      <div class="spec">7&Prime; &middot; 800&times;480 &middot; N16R8</div>
+      <p>Colours and centering bench-tuned by the community.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest-sunton70.json"><button slot="activate">Install</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-sunton70.json"></esp-web-install-button>
-      <span class="dim">Sunton ESP32-8048S070 (7&Prime;) and clones</span>
+
+    <div class="board rv" data-tags="s3">
+      <div class="top"><span class="badge s3">ESP32-S3</span><span class="price">~$25</span></div>
+      <h3>Elecrow CrowPanel 5.0</h3>
+      <div class="spec">5&Prime; &middot; 800&times;480 &middot; DIS07050H &middot; 4 MB</div>
+      <p>4 MB class: updates come through this flasher (no OTA), logos load on demand.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest-crowpanel50.json"><button slot="activate">Install</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-7c.json"></esp-web-install-button>
-      <span class="dim">Waveshare 7C / 7C BOX</span>
+
+    <div class="board rv" data-tags="s3 big">
+      <div class="top"><span class="badge s3">ESP32-S3</span><span class="price">~$30</span></div>
+      <h3>Elecrow CrowPanel 7.0 and 7&Prime; Amazon rebrands</h3>
+      <div class="spec">7&Prime; &middot; 800&times;480 &middot; N4R8</div>
+      <p>4 MB class, updates through this flasher. Most unbranded Amazon 7&Prime; boards are this one.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest-crowpanel70.json"><button slot="activate">Install</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-pandatouch.json"></esp-web-install-button>
-      <span class="dim">BigTreeTech Panda Touch (replaces the Bambu-remote firmware; back it up first)</span>
+
+    <div class="board rv" data-tags="s3 big">
+      <div class="top"><span class="badge s3">ESP32-S3</span><span class="price">~$35</span></div>
+      <h3>Elecrow CrowPanel Advance 7.0</h3>
+      <div class="spec">7&Prime; &middot; 800&times;480 &middot; DIS02170A V1.2+</div>
+      <p>The newer Advance series, with real backlight dimming.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest-crowpaneladv70.json"><button slot="activate">Install</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-crowpanel70.json"></esp-web-install-button>
-      <span class="dim">Elecrow CrowPanel 7.0 and 7&Prime; Amazon rebrands (4 MB: updates via this flasher, no OTA)</span>
+
+    <div class="board rv" data-tags="s3 big">
+      <div class="top"><span class="badge s3">ESP32-S3</span><span class="price">~$70</span></div>
+      <h3>Waveshare ESP32-S3 Touch LCD 7C BOX</h3>
+      <div class="spec">7&Prime; &middot; 800&times;480</div>
+      <p>Comes in an enclosure, with a battery and audio hardware on board.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest-7c.json"><button slot="activate">Install</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-crowpanel50.json"></esp-web-install-button>
-      <span class="dim">Elecrow CrowPanel 5.0 (DIS07050H, 4 MB: updates via this flasher, no OTA)</span>
+
+    <div class="board rv" data-tags="s3">
+      <div class="top"><span class="badge s3">ESP32-S3</span><span class="price">~$75</span></div>
+      <h3>BigTreeTech Panda Touch</h3>
+      <div class="spec">5&Prime; &middot; 800&times;480</div>
+      <p>The Bambu pendant reborn. Replaces its stock firmware, so back that up first.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest-pandatouch.json"><button slot="activate">Install</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-crowpaneladv70.json"></esp-web-install-button>
-      <span class="dim">Elecrow CrowPanel Advance 7.0 (DIS02170A, hardware V1.2 and up)</span>
+
+    <div class="board rv" data-tags="p4">
+      <div class="top"><span class="badge p4">ESP32-P4</span><span class="price">~$60</span></div>
+      <h3>M5Stack Tab5</h3>
+      <div class="spec">5&Prime; &middot; 1280&times;720</div>
+      <p>Portable with a battery; all three panel generations.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest-tab5.json"><button slot="activate">Install</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-jc10.json"></esp-web-install-button>
-      <span class="dim">Guition JC8012P4A1 10.1&Prime; (panel revision V1; V2 and V3 boards live on the <a href="beta.html">test page</a>)</span>
+
+    <div class="board rv" data-tags="p4 big">
+      <div class="top"><span class="badge p4">ESP32-P4</span><span class="badge star">BIGGEST</span><span class="price">~$40</span></div>
+      <h3>Guition JC8012P4A1</h3>
+      <div class="spec">10.1&Prime; &middot; 800&times;1280</div>
+      <p>The biggest screen of the fleet. This is the panel V1 build; V2 (batch 2628+) and V3 boards (ESP32-P4 v3.x) live on the <a href="beta.html">test page</a>.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest-jc10.json"><button slot="activate">Install (panel V1)</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <div class="btnrow">
-      <esp-web-install-button manifest="manifest-elecrow10.json"></esp-web-install-button>
-      <span class="dim">Elecrow CrowPanel Advanced 10.1&Prime; ESP32-P4 (board revisions V1.1 and V1.2)</span>
+
+    <div class="board rv" data-tags="p4 big">
+      <div class="top"><span class="badge p4">ESP32-P4</span><span class="price">see Elecrow</span></div>
+      <h3>Elecrow CrowPanel Advanced 10.1 ESP32-P4</h3>
+      <div class="spec">10.1&Prime; &middot; 1024&times;600 &middot; V1.1 / V1.2</div>
+      <p>Real backlight dimming, confirmed by its first owner.</p>
+      <div class="inst"><esp-web-install-button manifest="manifest-elecrow10.json"><button slot="activate">Install</button><span slot="unsupported">Use Chrome or Edge on a desktop to flash.</span></esp-web-install-button></div>
     </div>
-    <p class="dim" style="margin-top:10px"><b>Unbranded 7&Prime; board and not sure which of the two
-    it is?</b> Sellers ship both designs under identical listings. Read the metal ESP32 module on
-    the PCB: <code>N16R8</code> = the Sunton build, <code>N4R8</code> = the CrowPanel 7.0 build.
-    A genuine Sunton also has &quot;8048S070&quot; printed on the board. Picked wrong? Nothing
-    breaks - the screen just stays black; flash the other one.</p>
-    <p class="dim" style="margin-top:14px"><b>Updating?</b> Leave <i>Erase device</i> unchecked and your
-    Wi-Fi and settings survive. Check it only for a first install.</p>
-    <p class="dim" style="margin-top:6px">Android instead? Grab <code>esp32flight-v0.4.10.apk</code> from the
-    <a href="https://github.com/theqkash/esp32flight/releases/latest">latest release</a>. After the first
-    flash, updates go over the air from the device's web panel.</p>
+
+    <div class="board android rv" data-tags="big">
+      <div class="top"><span class="badge star">ANDROID 5.0+</span><span class="price">free</span></div>
+      <h3>That old tablet in a drawer</h3>
+      <div class="spec">any size &middot; same firmware core</div>
+      <p>The same radar packaged as an app. Grab <code>esp32flight-v0.4.10.apk</code> from the latest release.</p>
+      <div class="inst"><a class="btn ghost" href="https://github.com/theqkash/esp32flight/releases/latest">Download the APK</a></div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <div class="note"><b>Updating?</b>Leave <i>Erase device</i> unchecked and your Wi-Fi and settings survive. Check it only for a first install.
+    After that, updates go over the air from the device's web panel.</div>
+    <div class="note"><b>Unbranded 7&Prime; board?</b>Sellers ship two designs under identical listings. Read the metal module:
+    <code>N16R8</code> = Sunton, <code>N4R8</code> = CrowPanel 7.0. Picked wrong? Nothing breaks, the screen stays black; flash the other one.</div>
+    <div class="note"><b>New boards</b>hatch on the <a href="beta.html">test builds page</a>: right now the 10.1&Prime; JC8012P4A1
+    panel V2 and V3 (ESP32-P4 v3.x) builds, waiting for their first owners.</div>
+    <div class="note warn"><b>FlightAware users</b>Firmware before 0.4.7 could use up AeroAPI credits very quickly. Newer versions keep every call
+    under a monthly budget you set (900 by default) and show the cost in the web panel.</div>
   </div>
 </div></section>
 
 <section><div class="wrap">
-  <h2>Read the manual (there actually is one)</h2>
-  <div class="cards">
-    <div class="card"><span class="ic">&#128214;</span><b><a href="https://github.com/theqkash/esp32flight/wiki">The wiki</a></b><p>Every screen, every switch and every integration documented with real screenshots: getting started, boards, layers, updating, FAQ.</p></div>
-    <div class="card"><span class="ic">&#128268;</span><b><a href="https://github.com/theqkash/esp32flight/wiki/HTTP-API">HTTP API</a></b><p>Everything the panel shows is plain JSON on port 80: state, config, backup, Prometheus metrics, live screenshots. Curl examples included.</p></div>
-    <div class="card"><span class="ic">&#129514;</span><b><a href="beta.html">Test builds</a></b><p>Experimental firmware for people helping chase specific problems - flashed from the browser, settings survive, going back is one click.</p></div>
+  <div class="kicker rv">Docs</div>
+  <h2 class="rv">Read the manual <span class="grad">(there is one).</span></h2>
+  <div class="docs" style="margin-top:36px">
+    <a class="doc rv" href="https://github.com/theqkash/esp32flight/wiki"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/></svg></div><h3>The wiki</h3><p>Every screen, switch and integration with real screenshots: getting started, boards, layers, updating, FAQ.</p></a>
+    <a class="doc rv" href="https://github.com/theqkash/esp32flight/wiki/HTTP-API"><div class="ico"><svg viewBox="0 0 24 24"><path d="M8 3H6a2 2 0 0 0-2 2v4l-2 3 2 3v4a2 2 0 0 0 2 2h2M16 3h2a2 2 0 0 1 2 2v4l2 3-2 3v4a2 2 0 0 1-2 2h-2"/></svg></div><h3>HTTP API</h3><p>Everything the panel shows is plain JSON on port 80: state, config, backup, metrics, live screenshots.</p></a>
+    <a class="doc rv" href="beta.html"><div class="ico"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4 19a1 1 0 0 0 1 2h14a1 1 0 0 0 1-2L14 9V3"/></svg></div><h3>Test builds</h3><p>Experimental firmware for people helping chase specific problems. Settings survive, going back is one click.</p></a>
   </div>
 </div></section>
 
 <section><div class="wrap">
-  <h2>Data it stands on</h2>
-  <p class="lede" style="max-width:none">Community ADS-B (airplanes.live, adsb.lol, adsb.fi) with routes cross-checked
-  against the aircraft's real position; maps by <a href="https://carto.com/basemaps">CARTO</a> &copy;
-  <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors; rain by
-  <a href="https://www.rainviewer.com">RainViewer</a>; weather by <a href="https://open-meteo.com">Open-Meteo</a>;
-  METAR/TAF from aviationweather.gov; photos by <a href="https://www.planespotters.net">planespotters.net</a>;
-  balloons by <a href="https://sondehub.org">SondeHub</a>; ISS by <a href="https://wheretheiss.at">wheretheiss.at</a>;
-  ships by <a href="https://aisstream.io">aisstream.io</a> and airspace by
-  <a href="https://www.openaip.net">openAIP</a> (the last two with your own free keys). The full field-by-field
-  reference lives in <a href="https://github.com/theqkash/esp32flight/blob/main/docs/DATA-MODEL.md">DATA-MODEL.md</a>.</p>
+  <div class="kicker rv">Data it stands on</div>
+  <h2 class="rv">Built on <span class="grad">open data.</span></h2>
+</div>
+  <div class="marquee"><div class="track" id="track">
+    <a href="https://adsb.lol">adsb.lol</a><a href="https://adsb.fi">adsb.fi</a><a href="https://airplanes.live">airplanes.live</a>
+    <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a><a href="https://www.rainviewer.com">RainViewer</a>
+    <a href="https://open-meteo.com">Open-Meteo</a><a href="https://aviationweather.gov">aviationweather.gov</a>
+    <a href="https://www.planespotters.net">planespotters.net</a><a href="https://celestrak.org">CelesTrak</a>
+    <a href="https://www.swpc.noaa.gov">NOAA SWPC</a><a href="https://sondehub.org">SondeHub</a>
+    <a href="https://aisstream.io">aisstream.io</a><a href="https://www.openaip.net">openAIP</a><a href="https://ourairports.com">OurAirports</a>
+  </div></div>
+<div class="wrap">
+  <p class="fine">Community ADS-B with routes cross-checked against the aircraft's real position (airplanes.live with a feeder key);
+  maps &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, or <a href="https://carto.com/basemaps">CARTO</a> with your own key;
+  satellite orbits from CelesTrak, computed on the device; ships and airspace with your own free aisstream.io and openAIP keys.
+  The field-by-field reference lives in <a href="https://github.com/theqkash/esp32flight/blob/main/docs/DATA-MODEL.md">DATA-MODEL.md</a>.</p>
 </div></section>
 
-<section><div class="wrap" style="text-align:center;padding:34px 20px">
-  <h2 style="margin-bottom:8px">Keep the boards coming</h2>
-  <p class="sub" style="max-width:560px;margin:0 auto 18px">esp32flight is free and open source.
-  Every supported display got here because a physical board landed on my desk -
-  a coffee on Ko-fi funds the next port.</p>
-  <a class="btn kofi" href="https://ko-fi.com/theqkash">&#9749; Support the project on Ko-fi</a>
+<section><div class="wrap">
+  <div class="support rv">
+    <div class="kicker">Support</div>
+    <h2>Keep the boards <span class="grad">coming.</span></h2>
+    <p>esp32flight is free and open source. Every supported display got here because a physical board
+    landed on my desk. A coffee on Ko-fi funds the next port.</p>
+    <a class="btn kofi" href="https://ko-fi.com/theqkash">&#9749; Support the project on Ko-fi</a>
+  </div>
 </div></section>
 
 <footer><div class="wrap">
@@ -349,10 +585,154 @@ footer a:hover{color:var(--accent)}
     <a href="https://github.com/theqkash/esp32flight/releases">Releases</a>
     <a href="beta.html">Test builds</a>
     <a href="privacy.html">Privacy</a>
+    <a href="https://discord.gg/CwH8XKRnpz">Discord</a>
     <a href="https://ko-fi.com/theqkash">Ko-fi</a>
   </div>
   <div>MIT license &middot; built at a desk, for desks</div>
 </div></footer>
 
+<script>
+(()=>{
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* starfield with the odd contrail */
+const sky=document.getElementById('sky'),sx=sky.getContext('2d');let W,H,stars=[],trails=[];
+function size(){W=sky.width=innerWidth*devicePixelRatio;H=sky.height=innerHeight*devicePixelRatio;
+  stars=Array.from({length:Math.min(260,(innerWidth*innerHeight)/5000|0)},()=>({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.2+.2,t:Math.random()*6}))}
+size();addEventListener('resize',size);
+function spawn(){const y=Math.random()*H*.7,l2r=Math.random()<.5;trails.push({x:l2r?-50:W+50,y,vx:(l2r?1:-1)*(.5+Math.random()*.6)*devicePixelRatio,vy:(Math.random()-.5)*.25,life:0})}
+function skyFrame(t){sx.clearRect(0,0,W,H);
+  for(const s of stars){const a=.35+.35*Math.sin(t/900+s.t);sx.fillStyle=`rgba(200,225,255,${a})`;sx.beginPath();sx.arc(s.x,s.y,s.r*devicePixelRatio,0,7);sx.fill()}
+  if(!RM&&Math.random()<.004&&trails.length<3)spawn();
+  for(const p of trails){p.x+=p.vx;p.y+=p.vy;p.life++;
+    const g=sx.createLinearGradient(p.x,p.y,p.x-p.vx*260,p.y-p.vy*260);g.addColorStop(0,'rgba(180,230,255,.5)');g.addColorStop(1,'rgba(180,230,255,0)');
+    sx.strokeStyle=g;sx.lineWidth=1.2*devicePixelRatio;sx.beginPath();sx.moveTo(p.x,p.y);sx.lineTo(p.x-p.vx*260,p.y-p.vy*260);sx.stroke();
+    sx.fillStyle='#fff';sx.beginPath();sx.arc(p.x,p.y,1.6*devicePixelRatio,0,7);sx.fill()}
+  trails=trails.filter(p=>p.x>-400&&p.x<W+400);
+  if(!RM)requestAnimationFrame(skyFrame)}
+requestAnimationFrame(skyFrame);
+
+/* the hero: a real device screenshot (map, top bar, airports, range ring)
+   with simulated New York traffic drawn the way the firmware draws it */
+const cv=document.getElementById('radar'),c=cv.getContext('2d');
+const CX=555,CY=264,PX=1.98;               /* screen centre, px per km (100 km ring) */
+const TS=6;                                 /* sim seconds per real second */
+const SEL='#ff4d2e';
+const STOPS=[[300,255,239,0],[3000,128,255,0],[6000,0,230,57],[10000,0,217,255],[18000,0,119,255],[26000,59,40,255],[34000,157,0,255],[42000,255,0,102]];
+function altc(a){if(a<=300)return'#f0f4f8';if(a>=42000)return'#ff0066';
+  for(let i=0;i<STOPS.length-1;i++)if(a<=STOPS[i+1][0]){const[a0,r0,g0,b0]=STOPS[i],[a1,r1,g1,b1]=STOPS[i+1],k=(a-a0)/(a1-a0);
+    return`rgb(${r0+(r1-r0)*k|0},${g0+(g1-g0)*k|0},${b0+(b1-b0)*k|0})`}}
+const APT={JFK:[14.5,-6.5,224],LGA:[6.4,8.6,224],EWR:[-18.9,-1.2,219],TEB:[-9.4,16.7,190],HPN:[20.4,40.9,160],ISP:[71.7,10.6,240]};
+const AL=[ /* prefix, logo index in hero-logos.png (-1 none), weight, types */
+ ['DAL',0,24,['A321','B739','A21N','B752','A339','BCS3']],['UAL',5,17,['B38M','B739','B789','B772','A320']],
+ ['AAL',3,14,['A321','B738','A21N','B788']],['JBU',1,12,['A320','A321','BCS3','A21N']],['EDV',4,6,['CRJ9']],
+ ['RPA',-1,6,['E75L']],['ASA',8,4,['B739','B38M']],['KLM',6,2,['B78X','A332']],['POE',2,2,['DH8D','E295']],
+ ['VIV',7,1,['A21N']],['N',-1,5,['C700','CL60','GLF5','C56X']]];
+const WSUM=AL.reduce((s,a)=>s+a[2],0);
+const R=Math.random,rad=d=>d*Math.PI/180,pick=a=>a[R()*a.length|0];
+function airline(){let r=R()*WSUM;for(const a of AL){if((r-=a[2])<0)return a}return AL[0]}
+function callsign(a){if(a[0]==='N')return'N'+(100+R()*899|0)+String.fromCharCode(65+R()*26|0,65+R()*26|0);return a[0]+(1+R()*(a[0]==='KLM'?899:2999)|0)}
+const logos=new Image();logos.src='img/hero-logos.png';
+const base=new Image();base.src='img/hero-base.png';
+const glyph=new Image();glyph.src='img/hero-plane.png';
+const tint=new Map();
+function tinted(col){let t=tint.get(col);if(t)return t;t=document.createElement('canvas');t.width=t.height=28;const x=t.getContext('2d');
+  x.drawImage(glyph,0,0);x.globalCompositeOperation='source-in';x.fillStyle=col;x.fillRect(0,0,28,28);tint.set(col,t);return t}
+let ac=[],sel=null,selT=0,list=[],listT=0,simT=0;
+function mk(kind){const a=airline(),p={cs:callsign(a),logo:a[1],type:pick(a[3]),kind,wp:[],tr:[],trT:0,vs:0};
+  const aps=['JFK','JFK','JFK','LGA','LGA','EWR','EWR','TEB','HPN','ISP'];
+  if(a[0]==='N'){/* bizjets use the small fields */aps.length=0;aps.push('TEB','TEB','HPN','ISP')}
+  if(kind==='arr'){const ap=APT[pick(aps)],h=rad(ap[2]),brg=rad(R()*360),ex=Math.sin(brg)*125,ey=Math.cos(brg)*125;
+    p.x=ex;p.y=ey;p.alt=9000+R()*9000;p.spd=300;
+    const fx=ap[0]-Math.sin(h)*20,fy=ap[1]-Math.cos(h)*20,bx=ap[0]-Math.sin(h)*36+Math.cos(h)*(R()<.5?10:-10),by=ap[1]-Math.cos(h)*36-Math.sin(h)*(R()<.5?10:-10);
+    p.wp=[[bx,by,4500,230],[fx,fy,2600,180],[ap[0],ap[1],0,140]]}
+  else if(kind==='dep'){const ap=APT[pick(aps)],h=rad(ap[2]+(R()<.5?0:-90)),brg=rad(R()*360);
+    p.x=ap[0];p.y=ap[1];p.alt=0;p.spd=150;const cr=24000+R()*13000;
+    p.wp=[[ap[0]+Math.sin(h)*9,ap[1]+Math.cos(h)*9,3000,220],[Math.sin(brg)*60,Math.cos(brg)*60,16000,330],[Math.sin(brg)*170,Math.cos(brg)*170,cr,450]]}
+  else{const b=rad(R()*360),off=(R()-.5)*160;p.x=Math.sin(b)*140+Math.cos(b)*off;p.y=Math.cos(b)*140-Math.sin(b)*off;
+    p.alt=(30+R()*11|0)*1000;p.spd=440+R()*60;p.wp=[[-p.x*1.3+Math.cos(b)*(R()-.5)*60,-p.y*1.3,p.alt,p.spd]]}
+  const w=p.wp[0];p.hdg=Math.atan2(w[0]-p.x,w[1]-p.y);return p}
+function step(dt){simT+=dt;
+  const want=48;if(ac.length<want&&R()<dt*.12){const r=R();ac.push(mk(r<.42?'arr':r<.75?'dep':'ovr'))}
+  for(const p of ac){const w=p.wp[0];if(!w){p.gone=1;continue}
+    const dx=w[0]-p.x,dy=w[1]-p.y,d=Math.hypot(dx,dy);
+    let dh=Math.atan2(dx,dy)-p.hdg;dh=(dh+Math.PI*3)%(Math.PI*2)-Math.PI;
+    p.hdg+=Math.max(-1,Math.min(1,dh))*rad(3)*dt;
+    const tAlt=w[2],tSpd=w[3],eta=d/(p.spd*.000514)||1;
+    const va=Math.max(-2500,Math.min(3000,(tAlt-p.alt)/eta*60));p.vs=va;p.alt=Math.max(0,p.alt+va/60*dt);
+    p.spd+=(tSpd-p.spd)*Math.min(1,dt/40);
+    const v=p.spd*.000514;p.x+=Math.sin(p.hdg)*v*dt;p.y+=Math.cos(p.hdg)*v*dt;
+    if(d<(p.wp.length===1&&p.kind==='arr'?.6:2.5)){p.wp.shift();if(!p.wp.length&&p.kind==='arr'){p.alt=0;p.gone=1}}
+    if(Math.hypot(p.x,p.y)>175)p.gone=1;
+    if((p.trT+=dt)>5){p.trT=0;p.tr.push([p.x,p.y,p.alt]);if(p.tr.length>16)p.tr.shift()}}
+  ac=ac.filter(p=>!p.gone);if(sel&&sel.gone)sel=null}
+const mx=x=>CX+x*PX,my=y=>CY-y*PX;
+function rr(x,y,w,h,r){c.beginPath();c.roundRect?c.roundRect(x,y,w,h,r):c.rect(x,y,w,h)}
+const F='Montserrat,Inter,sans-serif';
+function draw(){c.drawImage(base,0,0);
+  c.save();c.beginPath();c.rect(310,48,490,432);c.clip();
+  for(const p of ac){const s=p===sel;c.lineWidth=2;c.lineCap='round';c.globalAlpha=.75;
+    for(let i=1;i<=p.tr.length;i++){const a=p.tr[i-1],b=p.tr[i]||[p.x,p.y,p.alt];c.strokeStyle=s?SEL:altc((a[2]+b[2])/2);c.beginPath();c.moveTo(mx(a[0]),my(a[1]));c.lineTo(mx(b[0]),my(b[1]));c.stroke()}
+    c.globalAlpha=1}
+  for(const p of ac){if(p===sel)continue;c.save();c.translate(mx(p.x),my(p.y));c.rotate(p.hdg);c.drawImage(tinted(altc(p.alt)),-14,-14);c.restore()}
+  if(sel){c.save();c.translate(mx(sel.x),my(sel.y));c.rotate(sel.hdg);c.drawImage(tinted(SEL),-14,-14);c.restore()}
+  c.restore();
+  /* the device draws its zoom buttons and attribution above the traffic */
+  c.drawImage(base,734,354,62,126,734,354,62,126);c.drawImage(base,310,456,240,24,310,456,240,24);
+  /* top bar: clock and aircraft count */
+  const inR=ac.filter(p=>Math.hypot(p.x,p.y)<=100).length,d=new Date();
+  c.fillStyle='#102419';c.fillRect(360,8,82,32);c.fillRect(470,8,214,32);
+  c.textBaseline='alphabetic';c.fillStyle='#eff7ef';c.font=`500 20px ${F}`;c.textAlign='center';
+  c.fillText(String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'),400,31);
+  c.fillStyle='#7ba28c';c.font=`14px ${F}`;c.textAlign='right';c.fillText(`New York | ${inR} ac | 100 km`,677,30);
+  /* flight list: nearest first, like the device */
+  c.save();c.beginPath();c.rect(0,98,298,382);c.clip();
+  list.forEach((p,i)=>{const y=102+i*74,s=p===sel;c.fillStyle=s?'#296942':'#193121';rr(8,y,286,68,8);c.fill();
+    if(p.logo>=0&&logos.complete){c.save();rr(18,y+15,40,40,5);c.clip();c.drawImage(logos,p.logo*40,0,40,40,18,y+15,40,40);c.restore()}
+    c.textAlign='left';c.fillStyle='#eff7ef';c.font=`500 20px ${F}`;c.fillText(p.cs,64,y+25);
+    c.textAlign='right';c.fillStyle=s?'#eff7ef':'#5ad29c';c.font=`14px ${F}`;c.fillText(p.type,286,y+20);
+    c.textAlign='left';c.fillStyle=s?'#c5dbce':'#7ba28c';c.font=`12px ${F}`;
+    let tx=64;const km=Math.hypot(p.x,p.y);
+    if(Math.abs(p.vs)>300){const up=p.vs>0,cy=y+55;c.strokeStyle=c.fillStyle;c.lineWidth=1.6;c.beginPath();c.moveTo(65,up?cy:cy-4);c.lineTo(69,up?cy-4:cy);c.lineTo(73,up?cy:cy-4);c.stroke();tx=78}
+    c.fillText(`${Math.round(p.alt/25)*25|0} ft  ${Math.round(p.spd)} kt  ${km.toFixed(1)} km`,tx,y+59)});
+  c.restore();
+  document.getElementById('tagN').textContent=inR}
+function refresh(){const r=ac.filter(p=>p.alt>300&&Math.hypot(p.x,p.y)<100).sort((a,b)=>Math.hypot(a.x,a.y)-Math.hypot(b.x,b.y));
+  list=r.slice(0,6);if(!sel||!list.includes(sel)||simT-selT>60){sel=pick(list.slice(0,4))||null;selT=simT}}
+for(let i=0;i<4000;i++)step(1);                     /* warm up: start with a full sky */
+refresh();
+let last=0,acc=0;
+function frame(t){const dt=Math.min(.1,(t-(last||t))/1000);last=t;step(dt*TS);acc+=dt;if(acc>1.2){acc=0;refresh()}
+  if(base.complete)draw();if(!RM)requestAnimationFrame(frame)}
+Promise.all([base,glyph,logos].map(i=>i.decode().catch(()=>{})).concat(document.fonts?[document.fonts.load(`500 20px Montserrat`),document.fonts.load(`12px Montserrat`)]:[]))
+  .then(()=>{tint.clear();draw();requestAnimationFrame(frame)});
+
+/* tilt the device with the pointer */
+const rig=document.getElementById('rig'),dev=rig.querySelector('.device');
+if(!RM&&matchMedia('(pointer:fine)').matches){addEventListener('pointermove',e=>{const x=e.clientX/innerWidth-.5,y=e.clientY/innerHeight-.5;dev.style.transform=`rotateY(${-12+x*14}deg) rotateX(${6-y*10}deg)`})}
+
+/* bento spotlight */
+document.querySelectorAll('.cell').forEach(el=>el.addEventListener('pointermove',e=>{const r=el.getBoundingClientRect();el.style.setProperty('--mx',e.clientX-r.left+'px');el.style.setProperty('--my',e.clientY-r.top+'px')}));
+
+/* reveal + count up */
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;e.target.classList.add('in');io.unobserve(e.target);
+  e.target.querySelectorAll('[data-to]').forEach(n=>{const to=+n.dataset.to,pre=n.dataset.pre||'',suf=n.dataset.suf||'';if(RM||!to)return;let s=null;
+    const f=ts=>{s??=ts;const k=Math.min(1,(ts-s)/1200),v=Math.round(to*(1-Math.pow(1-k,3)));n.textContent=pre+v+suf;if(k<1)requestAnimationFrame(f)};requestAnimationFrame(f)})}),{threshold:.12});
+document.querySelectorAll('.rv').forEach((el,i)=>{el.style.transitionDelay=(i%6)*60+'ms';io.observe(el)});
+
+/* gallery arrows */
+const gal=document.getElementById('gal');
+document.getElementById('gPrev').onclick=()=>gal.scrollBy({left:-gal.clientWidth*.6,behavior:'smooth'});
+document.getElementById('gNext').onclick=()=>gal.scrollBy({left:gal.clientWidth*.6,behavior:'smooth'});
+
+/* board filters */
+const fs=document.querySelectorAll('#filters button');
+fs.forEach(b=>b.onclick=()=>{fs.forEach(x=>x.classList.toggle('on',x===b));const f=b.dataset.f;
+  document.querySelectorAll('.board').forEach(el=>el.classList.toggle('hide',f!=='all'&&!el.dataset.tags.split(' ').includes(f)))});
+
+/* seamless marquee */
+const tr=document.getElementById('track');tr.innerHTML+=tr.innerHTML;
+})();
+</script>
 </body>
 </html>
