@@ -131,6 +131,7 @@ const char *metar_decode_raw(const char *raw, char *out, size_t n)
     int idx = 0;
     bool had_wx = false;
     int cover_max = -1, cover_ft = 0;
+    int whole_mi = 0;
     static const char *cover_txt[] = { "1-2/8", "3-4/8", "5-7/8", "8/8" };
 
     while (*c != '\0' && o + 24 < n) {
@@ -191,8 +192,28 @@ const char *metar_decode_raw(const char *raw, char *out, size_t n)
             o += snprintf(out + o, n - o, " \xC2\xB7 %s", L()->mtr_cavok);
             continue;
         }
-        if (tl == 4 && sscanf(tok, "%4d", &d) == 1 && strcmp(tok, "9999") != 0 &&
-            idx <= 6) {
+        /* statute miles (US, Canada): 10SM, 1/2SM, M1/4SM for less than;
+         * the whole miles of "1 1/2SM" are a token of their own */
+        if (tl == 1 && tok[0] >= '1' && tok[0] <= '9') {
+            whole_mi = tok[0] - '0';
+            continue;
+        }
+        if (tl > 2 && strcmp(tok + tl - 2, "SM") == 0) {
+            bool less = tok[0] == 'M';
+            int num, den = 1;
+            if (sscanf(tok + less, "%2d/%2d", &num, &den) >= 1 && den > 0) {
+                float km = (whole_mi + (float)num / den) * 1.609344f;
+                if (km >= 10.0f) {
+                    o += snprintf(out + o, n - o, " \xC2\xB7 %s >10 km", L()->mtr_vis);
+                } else {
+                    o += snprintf(out + o, n - o, " \xC2\xB7 %s %s%.1f km", L()->mtr_vis,
+                                  less ? "<" : "", km);
+                }
+            }
+            continue;
+        }
+        if (tl == 4 && strspn(tok, "0123456789") == 4 && sscanf(tok, "%4d", &d) == 1 &&
+            strcmp(tok, "9999") != 0 && idx <= 6) {
             o += snprintf(out + o, n - o, " \xC2\xB7 %s %.1f km", L()->mtr_vis,
                           d / 1000.0);
             continue;
