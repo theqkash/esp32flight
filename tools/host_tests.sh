@@ -1,6 +1,7 @@
 #!/bin/sh
 # Host-side unit tests for the pure logic that has bitten us before:
-# geo math (corridors, antimeridian, sun times) and the HH:MM parser.
+# geo math (corridors, antimeridian, sun times), the HH:MM parser and the
+# METAR decoder.
 # Run before a release; no ESP toolchain needed.
 set -e
 cd "$(dirname "$0")/.."
@@ -95,5 +96,67 @@ EOF
 sed -n '/^static int parse_hhmm/,/^}/p' main/ui_settings.c >> "$tmp/hhmm_tests.c"
 cc -o "$tmp/hhmm_tests" "$tmp/hhmm_tests.c"
 "$tmp/hhmm_tests"
+
+# ---- METAR decoder (extracted from metar.c and lang.c) ----
+echo 'typedef int esp_err_t;' > "$tmp/esp_err.h"
+cat > "$tmp/metar_tests.c" <<'EOF'
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include "lang.h"
+#include "metar.h"
+#include "settings.h"
+
+static settings_t s_cfg;
+settings_t *settings_get(void) { return &s_cfg; }
+
+static const lang_t k_test = {
+    .mtr_wind = "wind", .mtr_gust = "gusts", .mtr_calm = "calm",
+    .mtr_vis = "vis", .mtr_cavok = "vis >10 km, no clouds",
+};
+const lang_t *L(void) { return &k_test; }
+
+int main(void)
+{
+    struct { const char *in, *want; } t[] = {
+        /* statute miles, from real reports */
+        {"METAR KJFK 300551Z 02010KT 10SM OVC038 04/M02 A2975",
+         "wind N 10 kt · vis >10 km · 4°/-2° · 8/8 3800 ft"},
+        {"SPECI KEAT 300620Z AUTO 00000KT 1 1/2SM -SN BR BKN010 OVC014 00/00 A2935",
+         "wind calm · vis 2.4 km · -snow · mist · 0°/0° · 8/8 1400 ft"},
+        {"METAR KGPC 300615Z AUTO 00000KT 2 1/2SM BR CLR M04/M04 A3018",
+         "wind calm · vis 4.0 km · mist · -4°/-4°"},
+        {"METAR KRRL 300615Z AUTO 00000KT 1/4SM FZFG OVC002 M04/M05 A3019",
+         "wind calm · vis 0.4 km · freezing fog · -4°/-5° · 8/8 200 ft"},
+        {"METAR KGLY 300615Z AUTO 00000KT M1/4SM FZFG OVC002 M04/M04 A3019",
+         "wind calm · vis <0.4 km · freezing fog · -4°/-4° · 8/8 200 ft"},
+        /* metres stay as they were */
+        {"METAR EPWA 300600Z 22006KT 9999 SCT023 06/03 Q1011 NOSIG",
+         "wind SW 6 kt · vis >10 km · 6°/3° · 1011 hPa · 3-4/8 2300 ft"},
+        {"METAR VADU 300600Z 05014KT 3000 HZ NSC 25/15 Q1017 NOSIG",
+         "wind NE 14 kt · vis 3.0 km · haze · 25°/15° · 1017 hPa"},
+        /* an unknown unit is skipped, not cut down to its digits */
+        {"METAR NCAT 300600Z AUTO 12003KT 20KM ////// 25/21 Q1012",
+         "wind SE 3 kt · 25°/21° · 1012 hPa"},
+    };
+    int fails = 0;
+    for (unsigned i = 0; i < sizeof(t)/sizeof(t[0]); i++) {
+        char got[200];
+        metar_decode_raw(t[i].in, got, sizeof(got));
+        if (strcmp(got, t[i].want) != 0) {
+            printf("FAIL metar '%s'\n  got  %s\n  want %s\n", t[i].in, got, t[i].want);
+            fails++;
+        }
+    }
+    if (fails == 0) {
+        printf("metar_decode_raw: all ok\n");
+    }
+    return fails;
+}
+EOF
+sed -n '/^const char \*metar_decode_raw/,/^}/p' main/metar.c >> "$tmp/metar_tests.c"
+sed -n '/^const char \*lang_compass/,/^}/p;/^const char \*lang_metar_wx/,/^}/p' main/lang.c >> "$tmp/metar_tests.c"
+cc -I "$tmp" -I main -o "$tmp/metar_tests" "$tmp/metar_tests.c"
+"$tmp/metar_tests"
 
 echo "host tests passed"
