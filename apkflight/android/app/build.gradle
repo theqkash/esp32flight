@@ -10,9 +10,15 @@ if (ksFile.exists()) {
     ksFile.withInputStream { ksProps.load(it) }
 }
 
+// Optional local overrides, e.g. -Pabis=armeabi-v7a -PcompileSdk=35 -PndkVersion=27.3.13750724
+def abis = (findProperty('abis') ?: 'arm64-v8a,armeabi-v7a').split(',')
+
 android {
     namespace 'pl.theqkash.apkflight'
-    compileSdk 36
+    compileSdk((findProperty('compileSdk') ?: '36') as int)
+    if (findProperty('ndkVersion')) {
+        ndkVersion findProperty('ndkVersion')
+    }
 
     signingConfigs {
         release {
@@ -33,8 +39,8 @@ android {
         versionName espfVer
         externalNativeBuild {
             ndkBuild {
-                arguments 'APP_PLATFORM=android-21'
-                abiFilters 'arm64-v8a', 'armeabi-v7a'
+                arguments 'APP_PLATFORM=android-21', "-j${Runtime.runtime.availableProcessors()}"
+                abiFilters(*abis)
             }
         }
     }
@@ -49,9 +55,8 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            if (ksFile.exists()) {
-                signingConfig signingConfigs.release
-            }
+            // No private keystore: sign with the local debug key so the APK installs
+            signingConfig ksFile.exists() ? signingConfigs.release : signingConfigs.debug
         }
     }
 }

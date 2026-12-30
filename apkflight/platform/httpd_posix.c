@@ -16,6 +16,8 @@
 
 #include "esp_log.h"
 
+void apk_thread_locale_init(void);
+
 static const char *TAG = "httpd";
 
 #define MAX_ROUTES 20
@@ -252,6 +254,7 @@ static void handle_conn(int sock)
 
 static void *server_thread(void *arg)
 {
+    apk_thread_locale_init();
     (void)arg;
     while (1) {
         int c = accept(s_srv.listen_fd, NULL, NULL);

@@ -48,6 +48,8 @@ int main(int argc, char **argv)
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
     tzset();
 
+    apk_thread_locale_init();
+
     int shot_ms = 0;
     int view = -1;
     const char *shot_path = "apkflight-shot.bmp";
