@@ -2,9 +2,33 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 
+#include <locale.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <unistd.h>
+
+/* Android's printf stops at the first non-ASCII byte of a format string ("%d\xC2\xB0")
+ * unless the locale is UTF-8. That is the default, but some GPU drivers call
+ * setlocale() behind our back; a per-thread locale is immune to that. */
+#ifdef __ANDROID__
+static locale_t s_utf8;
+static pthread_once_t s_locale_once = PTHREAD_ONCE_INIT;
+
+static void locale_create(void)
+{
+    s_utf8 = newlocale(LC_ALL_MASK, "C.UTF-8", (locale_t)0);
+}
+#endif
+
+void apk_thread_locale_init(void)
+{
+#ifdef __ANDROID__
+    pthread_once(&s_locale_once, locale_create);
+    if (s_utf8 != (locale_t)0) {
+        uselocale(s_utf8);
+    }
+#endif
+}
 
 /* ---- tasks over detached pthreads ---- */
 
@@ -17,6 +41,7 @@ static void *task_tramp(void *p)
 {
     task_wrap_t w = *(task_wrap_t *)p;
     free(p);
+    apk_thread_locale_init();
     w.fn(w.arg);
     return NULL;
 }

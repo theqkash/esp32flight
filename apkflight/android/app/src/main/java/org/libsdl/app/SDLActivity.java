@@ -414,7 +414,9 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         setContentView(mLayout);
 
-        setWindowStyle(false);
+        // apkflight patch: before Android 11 start with the bars already hidden
+        // (see ApkFlightActivity.hideBarsLegacy) instead of showing them first.
+        setWindowStyle(Build.VERSION.SDK_INT < 30);
 
         getWindow().getDecorView().setOnSystemUiVisibilityChangeListener(this);
 
